@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using IPTray;
 using IPTray.System;
@@ -25,6 +26,71 @@ namespace IPTray.Tests
             Assert.Equal(@"C:\Temp\IPTrayNext\settings.json", p.SettingsPath);
             Assert.Equal(@"C:\Temp\IPTrayNext\flags", p.FlagsDir);
             Assert.Equal(@"C:\Temp\IPTrayNext\geo\ru.zone", p.GeoPath);
+        }
+
+        [Test]
+        public static void Settings_Roundtrip()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-settings-test.json");
+            AppSettings s = new AppSettings { KillSwitch = true };
+            s.Proxy.Host = "127.0.0.1";
+            s.Proxy.Port = 1080;
+            s.Proxy.LocalPort = 18080;
+            SettingsStore.Save(path, s);
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.True(loaded.KillSwitch);
+            Assert.Equal("127.0.0.1", loaded.Proxy.Host);
+            Assert.Equal(18080, loaded.Proxy.LocalPort);
+            Assert.True(!File.Exists(path + ".tmp"));
+        }
+
+        [Test]
+        public static void Settings_ReadsOldFormat()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-old-test.json");
+            File.WriteAllText(path, "{\"kill_switch\": true}");
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.True(loaded.KillSwitch);
+            Assert.Equal(18080, loaded.Proxy.LocalPort);
+        }
+
+        [Test]
+        public static void Settings_CorruptFile_ReturnsDefaults()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-corrupt-test.json");
+            File.WriteAllText(path, "{not json");
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.True(!loaded.KillSwitch);
+        }
+
+        [Test]
+        public static void Log_Rotates()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-log-test.log");
+            if (File.Exists(path)) File.Delete(path);
+            if (File.Exists(path + ".1")) File.Delete(path + ".1");
+            Log.Init(path, 100, 1);
+            Log.Error(new string('x', 80));
+            Log.Error(new string('y', 80));
+            Assert.True(File.Exists(path + ".1"));
+        }
+
+        [Test]
+        public static void Settings_ImportLegacy_DisablesDangerous()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-legacy-test.json");
+            AppSettings old = new AppSettings { KillSwitch = true };
+            old.Proxy.Host = "example.com";
+            old.Proxy.Port = 1080;
+            old.Proxy.Enabled = true;
+            old.Timezone.Enabled = true;
+            SettingsStore.Save(path, old);
+            AppSettings imported = SettingsStore.ImportLegacy(path);
+            Assert.True(!imported.KillSwitch);
+            Assert.True(!imported.Proxy.Enabled);
+            Assert.True(!imported.Timezone.Enabled);
+            Assert.True(!imported.Timezone.Owned);
+            Assert.Equal("example.com", imported.Proxy.Host);
         }
 
         [Test]

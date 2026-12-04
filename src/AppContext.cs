@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Windows.Forms;
+using IPTray.System;
 using IPTray.UI;
 
 namespace IPTray
@@ -10,15 +11,24 @@ namespace IPTray
         private readonly NotifyIcon _tray;
         private readonly Icon _trayIcon;
         private readonly AppState _state;
+        private readonly AppSettings _settings;
         private TrayMenuForm _menu;
 
-        public AppContext()
+        public AppContext() : this(new AppSettings())
         {
+        }
+
+        public AppContext(AppSettings settings)
+        {
+            _settings = settings;
+
             _state = new AppState
             {
                 KillSwitchAvailable = true,
                 TimezoneAvailable = true,
-                AutostartAvailable = true
+                AutostartAvailable = true,
+                ProxyConfigured = settings.Proxy.Host.Length > 0 && settings.Proxy.Port > 0,
+                LocalPort = settings.Proxy.LocalPort
             };
 
             _trayIcon = Theme.AppIcon();

@@ -1,0 +1,8 @@
+﻿.superpowers/
+*.exe
+*.pdb
+sources.rsp
+update.log
+app.ico
+tests/*.exe
+tests/*.pdb

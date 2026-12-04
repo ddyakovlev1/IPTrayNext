@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using IPTray;
 using IPTray.Net;
+using IPTray.Proxy;
 using IPTray.Security;
 using IPTray.System;
 using IPTray.UI;
@@ -246,6 +247,80 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Proxy_Parse_UserPassAtHost()
+        {
+            ProxyConfig p = ProxyConfig.Parse("user:pass@example.com:1080");
+            Assert.Equal("socks5", p.Type);
+            Assert.Equal("example.com", p.Host);
+            Assert.Equal(1080, p.Port);
+            Assert.Equal("user", p.Username);
+            Assert.Equal("pass", p.Password);
+        }
+
+        [Test]
+        public static void Proxy_Parse_RejectsBadPort()
+        {
+            Assert.Throws<FormatException>(delegate { ProxyConfig.Parse("host:70000"); });
+        }
+
+        [Test]
+        public static void Dpapi_Roundtrip()
+        {
+            string enc = Dpapi.Protect("secret");
+            Assert.Equal("secret", Dpapi.Unprotect(enc));
+        }
+
+        [Test]
+        public static void SystemProxy_ApplyAndRestore()
+        {
+            FakeRegistryStore store = new FakeRegistryStore();
+            SystemProxy sp = new SystemProxy(store);
+            Assert.True(sp.Apply(18080));
+            Assert.Equal(1, store.Read("ProxyEnable"));
+            Assert.Equal("127.0.0.1:18080", store.Read("ProxyServer"));
+            sp.Restore();
+            Assert.Equal(0, store.Read("ProxyEnable"));
+        }
+
+        [Test]
+        public static void SystemProxy_DoesNotClobberUserChanges()
+        {
+            FakeRegistryStore store = new FakeRegistryStore();
+            SystemProxy sp = new SystemProxy(store);
+            sp.Apply(18080);
+            store.Write("ProxyServer", "other:3128");
+            sp.Restore();
+            Assert.Equal("other:3128", store.Read("ProxyServer"));
+        }
+
+        [Test]
+        public static void SystemProxy_Recover_RestoresOwned()
+        {
+            FakeRegistryStore store = new FakeRegistryStore();
+            SystemProxy sp = new SystemProxy(store);
+            sp.Apply(18080);
+            SystemProxy next = new SystemProxy(store);
+            next.Owned = true;
+            next.Backup = sp.Backup;
+            next.Recover();
+            Assert.Equal(0, store.Read("ProxyEnable"));
+        }
+
+        [Test]
+        public static void ProxyConfig_FromSettings_Decrypts()
+        {
+            ProxySettings settings = new ProxySettings
+            {
+                Host = "example.com",
+                Port = 1080,
+                PasswordEnc = Dpapi.Protect("secret")
+            };
+            ProxyConfig cfg = ProxyConfig.FromSettings(settings);
+            Assert.Equal("secret", cfg.Password);
+            Assert.Equal("example.com", cfg.Host);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -300,6 +375,34 @@ namespace IPTray.Tests
             Assert.Equal(0.0, Motion.EaseOut(0));
             Assert.Equal(1.0, Motion.EaseOut(1));
             Assert.True(Motion.EaseOut(0.5) > 0.5);
+        }
+    }
+
+    internal sealed class FakeRegistryStore : IRegistryStore
+    {
+        private readonly Dictionary<string, object> _values = new Dictionary<string, object>();
+
+        public FakeRegistryStore()
+        {
+            _values["ProxyEnable"] = 0;
+            _values["ProxyServer"] = "";
+            _values["ProxyOverride"] = "";
+        }
+
+        public object Read(string name)
+        {
+            object value;
+            return _values.TryGetValue(name, out value) ? value : null;
+        }
+
+        public void Write(string name, object value)
+        {
+            _values[name] = value;
+        }
+
+        public void Delete(string name)
+        {
+            _values.Remove(name);
         }
     }
 

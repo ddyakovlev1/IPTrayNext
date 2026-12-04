@@ -1,4 +1,7 @@
 using System.Drawing;
+using System.Linq;
+using IPTray;
+using IPTray.System;
 using IPTray.UI;
 using IPTray.UI.Controls;
 
@@ -6,6 +9,24 @@ namespace IPTray.Tests
 {
     public static class Tests
     {
+        [Test]
+        public static void MenuModel_ReflectsState()
+        {
+            var items = MenuModel.Build(new AppState { KillSwitchOn = true, ProxyConfigured = false });
+            Assert.Equal("Kill switch", items.First(i => i.Action == MenuAction.ToggleKillSwitch).Text);
+            Assert.True(items.First(i => i.Action == MenuAction.ToggleKillSwitch).Checked);
+            Assert.True(!items.First(i => i.Action == MenuAction.ToggleProxy).Enabled);
+        }
+
+        [Test]
+        public static void AppPaths_DevNames()
+        {
+            var p = new AppPaths(@"C:\Temp\IPTrayNext");
+            Assert.Equal(@"C:\Temp\IPTrayNext\settings.json", p.SettingsPath);
+            Assert.Equal(@"C:\Temp\IPTrayNext\flags", p.FlagsDir);
+            Assert.Equal(@"C:\Temp\IPTrayNext\geo\ru.zone", p.GeoPath);
+        }
+
         [Test]
         public static void Switch_Toggle_RaisesOnce()
         {

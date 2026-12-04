@@ -24,13 +24,7 @@ namespace IPTray
                 return;
             }
 
-            Application.Run(new Form
-            {
-                Text = "IP Tray Next",
-                BackColor = Tokens.Bg,
-                Width = 360,
-                Height = 200
-            });
+            Application.Run(new AppContext());
         }
 
         private static bool HasArg(string[] args, string value)

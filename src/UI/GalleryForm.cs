@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 using IPTray.UI.Controls;
 
@@ -133,7 +134,7 @@ namespace IPTray.UI
 
         private void PaintIcons(object sender, PaintEventArgs e)
         {
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             e.Graphics.Clear(Tokens.Bg);
             LucideIcon[] icons = new LucideIcon[]
             {

@@ -60,5 +60,45 @@ namespace IPTray.UI
         {
             get { return TextRenderingHint.ClearTypeGridFit; }
         }
+
+        private static Bitmap _appIconBitmap;
+        private static Icon _appIcon;
+        private static Bitmap _globeBitmap;
+        private static Icon _globeIcon;
+
+        public static Icon AppIcon()
+        {
+            if (_appIcon != null)
+                return _appIcon;
+
+            _appIconBitmap = new Bitmap(32, 32);
+            using (Graphics g = Graphics.FromImage(_appIconBitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                using (GraphicsPath tile = RoundRect(new RectangleF(0, 0, 31, 31), 7))
+                using (SolidBrush brush = new SolidBrush(Tokens.Surface2))
+                    g.FillPath(brush, tile);
+                Lucide.Draw(g, new RectangleF(7, 7, 18, 18), Tokens.Accent, LucideIcon.Globe);
+            }
+            _appIcon = Icon.FromHandle(_appIconBitmap.GetHicon());
+            return _appIcon;
+        }
+
+        public static Icon GlobeIcon(int size)
+        {
+            if (_globeIcon != null)
+                return _globeIcon;
+
+            _globeBitmap = new Bitmap(32, 32);
+            using (Graphics g = Graphics.FromImage(_globeBitmap))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                Lucide.Draw(g, new RectangleF(4, 4, 24, 24), Tokens.Accent, LucideIcon.Globe);
+            }
+            _globeIcon = Icon.FromHandle(_globeBitmap.GetHicon());
+            return _globeIcon;
+        }
     }
 }

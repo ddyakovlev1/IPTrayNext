@@ -1,0 +1,256 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+
+namespace IPTray.UI
+{
+    public class TrayMenuForm : Form
+    {
+        private const int ItemHeight = 30;
+        private const int SeparatorHeight = 9;
+        private const int Pad = 4;
+        private const int MarkColumn = 16;
+        private const int TextLeft = 32;
+        private const int RightPad = 12;
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+        private readonly IReadOnlyList<MenuItemModel> _items;
+        private readonly List<Rectangle> _bounds = new List<Rectangle>();
+        private int _hover = -1;
+        private int _selected = -1;
+        private readonly Font _font;
+
+        public event Action<MenuAction> Command;
+
+        public TrayMenuForm(IReadOnlyList<MenuItemModel> items)
+        {
+            _items = items;
+            _font = Theme.Font(9.5f, FontStyle.Regular);
+
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Tokens.Surface;
+            ForeColor = Tokens.Ink;
+            Font = _font;
+            DoubleBuffered = true;
+            KeyPreview = true;
+            TabStop = true;
+
+            LayoutItems();
+        }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+                cp.ExStyle |= 0x00000080;    // WS_EX_TOOLWINDOW
+                return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int round = 2;
+                DwmSetWindowAttribute(Handle, 33, ref round, 4);
+            }
+            catch
+            {
+            }
+        }
+
+        private void LayoutItems()
+        {
+            int width = 220;
+            int height = Pad * 2;
+            foreach (MenuItemModel item in _items)
+            {
+                int h = item.Separator ? SeparatorHeight : ItemHeight;
+                Rectangle rect = new Rectangle(Pad, height, 0, h);
+                if (!item.Separator)
+                {
+                    int textWidth = TextRenderer.MeasureText(item.Text ?? "", _font).Width;
+                    width = Math.Max(width, TextLeft + textWidth + RightPad);
+                }
+                _bounds.Add(rect);
+                height += h;
+            }
+
+            ClientSize = new Size(width, height);
+            for (int i = 0; i < _bounds.Count; i++)
+            {
+                Rectangle r = _bounds[i];
+                _bounds[i] = new Rectangle(r.X, r.Y, width - Pad * 2, r.Height);
+            }
+        }
+
+        public void ShowAt(Point screenPoint)
+        {
+            Rectangle area = Screen.FromPoint(screenPoint).WorkingArea;
+            int x = screenPoint.X - Width + 12;
+            int y = screenPoint.Y - Height - 12;
+            if (x < area.Left + 4) x = area.Left + 4;
+            if (y < area.Top + 4) y = screenPoint.Y + 12;
+            if (x + Width > area.Right - 4) x = area.Right - Width - 4;
+            if (y + Height > area.Bottom - 4) y = area.Bottom - Height - 4;
+            Location = new Point(x, y);
+            Show();
+            Activate();
+            Focus();
+            _selected = FirstEnabled();
+            Invalidate();
+        }
+
+        private int FirstEnabled()
+        {
+            for (int i = 0; i < _items.Count; i++)
+                if (!_items[i].Separator && _items[i].Enabled)
+                    return i;
+            return -1;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Tokens.Surface);
+
+            using (Pen border = new Pen(Tokens.Line))
+                g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+
+            for (int i = 0; i < _items.Count; i++)
+            {
+                MenuItemModel item = _items[i];
+                Rectangle r = _bounds[i];
+
+                if (item.Separator)
+                {
+                    using (Pen line = new Pen(Tokens.Line))
+                        g.DrawLine(line, Pad + 6, r.Y + r.Height / 2, Width - Pad - 6, r.Y + r.Height / 2);
+                    continue;
+                }
+
+                if (i == _hover || i == _selected)
+                {
+                    using (GraphicsPath path = Theme.RoundRect(new RectangleF(r.X + 2, r.Y + 2, r.Width - 4, r.Height - 4), Tokens.RadiusSm))
+                    using (SolidBrush brush = new SolidBrush(i == _hover ? Tokens.Surface2 : Tokens.Surface3))
+                        g.FillPath(brush, path);
+                }
+
+                if (item.Checked)
+                    Lucide.Draw(g, new RectangleF(r.X + 8, r.Y + 7, MarkColumn, MarkColumn), Tokens.Accent, LucideIcon.Check);
+
+                Color ink = item.Enabled ? Tokens.Ink : Tokens.Ink3;
+                TextRenderer.DrawText(g, item.Text ?? "", _font,
+                    new Rectangle(r.X + TextLeft, r.Y, r.Width - TextLeft, r.Height), ink,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int hit = HitTest(e.Location);
+            if (hit != _hover)
+            {
+                _hover = hit;
+                if (hit >= 0) _selected = hit;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = -1;
+            Invalidate();
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            int hit = HitTest(e.Location);
+            if (hit >= 0 && _items[hit].Enabled && !_items[hit].Separator)
+                InvokeItem(hit);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Escape)
+            {
+                Close();
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Enter)
+            {
+                if (_selected >= 0)
+                    InvokeItem(_selected);
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)
+            {
+                int dir = e.KeyCode == Keys.Down ? 1 : -1;
+                int index = _selected;
+                for (int i = 0; i < _items.Count; i++)
+                {
+                    index += dir;
+                    if (index < 0) index = _items.Count - 1;
+                    if (index >= _items.Count) index = 0;
+                    if (!_items[index].Separator && _items[index].Enabled)
+                    {
+                        _selected = index;
+                        Invalidate();
+                        break;
+                    }
+                }
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnDeactivate(EventArgs e)
+        {
+            base.OnDeactivate(e);
+            Close();
+        }
+
+        private int HitTest(Point point)
+        {
+            for (int i = 0; i < _bounds.Count; i++)
+                if (_bounds[i].Contains(point))
+                    return i;
+            return -1;
+        }
+
+        private void InvokeItem(int index)
+        {
+            MenuAction action = _items[index].Action;
+            Close();
+            Action<MenuAction> handler = Command;
+            if (handler != null)
+                handler(action);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _font.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+}

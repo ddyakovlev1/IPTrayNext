@@ -7,6 +7,7 @@ namespace IPTray
         public IpInfo Ip;
         public bool IpLoading;
         public string IpError = "";
+        public string FlagPath = "";
         public double? Ping;
         public bool PingLoading;
 

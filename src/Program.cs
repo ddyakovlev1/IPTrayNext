@@ -33,6 +33,12 @@ namespace IPTray
                 return;
             }
 
+            if (HasArg(args, "--panel-demo"))
+            {
+                RunPanelDemo();
+                return;
+            }
+
             AppPaths paths = AppPaths.Default;
             paths.EnsureDirectories();
             Log.Init(paths.LogPath);
@@ -66,6 +72,39 @@ namespace IPTray
             {
                 File.WriteAllText(output, "error=" + ex.Message + Environment.NewLine);
             }
+        }
+
+        private static void RunPanelDemo()
+        {
+            PanelForm form = new PanelForm();
+            AppState state = new AppState();
+            state.Ip = new IpInfo
+            {
+                Ip = "84.32.190.246",
+                Country = "Нидерланды",
+                CountryCode = "NL",
+                City = "Амстердам",
+                TimeZone = "Europe/Amsterdam",
+                TimeZoneOffset = 7200
+            };
+            state.Ping = 24;
+            state.KillSwitchOn = true;
+            state.KillSwitchAvailable = true;
+            state.ProxyConfigured = true;
+            state.ProxyEnabled = true;
+            state.ProxyRunning = true;
+            state.LocalPort = 18080;
+            state.TimezoneOn = true;
+            state.TimezoneAvailable = true;
+            state.ZoneReal = "Europe/Moscow";
+            state.AutostartOn = true;
+            state.AutostartAvailable = true;
+            state.FlagPath = FlagCache.Fetch("nl", Path.Combine(Path.GetTempPath(), "iptray-flags"));
+
+            form.Update(state);
+            form.FormClosed += delegate { Application.ExitThread(); };
+            form.ShowPanel();
+            Application.Run(form);
         }
 
         private static AppSettings LoadOrImport(AppPaths paths)

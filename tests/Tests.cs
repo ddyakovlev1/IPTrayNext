@@ -1,3 +1,4 @@
+using System;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -134,6 +135,42 @@ namespace IPTray.Tests
             Assert.True(FlagCache.ValidCode("gb"));
             Assert.True(!FlagCache.ValidCode("g"));
             Assert.True(!FlagCache.ValidCode("../x"));
+        }
+
+        [Test]
+        public static void PanelText_Ping_Thresholds()
+        {
+            Assert.Equal("24 мс", PanelText.Ping(24).Text);
+            Assert.Equal(Tone.Success, PanelText.Ping(24).Tone);
+            Assert.Equal("90 мс", PanelText.Ping(90).Text);
+            Assert.Equal(Tone.Warning, PanelText.Ping(90).Tone);
+            Assert.Equal("140 мс", PanelText.Ping(140).Text);
+            Assert.Equal(Tone.Danger, PanelText.Ping(140).Tone);
+            Assert.Equal("нет ответа", PanelText.Ping(null).Text);
+            Assert.Equal(Tone.Danger, PanelText.Ping(null).Tone);
+        }
+
+        [Test]
+        public static void PanelText_Proxy_NoTunnel()
+        {
+            PanelTextResult t = PanelText.Proxy(new ProxyView { Configured = true, Enabled = true, Blocked = true, LocalPort = 18080 });
+            Assert.Equal("Остановлен: нет туннеля Happ", t.Text);
+            Assert.Equal(Tone.Warning, t.Tone);
+        }
+
+        [Test]
+        public static void PanelText_Zone_Formats()
+        {
+            ZoneText z = PanelText.Zone("America/Denver", null, DateTime.UtcNow, "Europe/Moscow");
+            Assert.True(z.Ip.StartsWith("America/Denver · "));
+            Assert.True(z.Real.StartsWith("Europe/Moscow · "));
+        }
+
+        [Test]
+        public static void PanelText_ErrorState()
+        {
+            Assert.Equal("Не удалось получить IP", PanelText.ErrorState().Text);
+            Assert.Equal(Tone.Danger, PanelText.ErrorState().Tone);
         }
 
         [Test]

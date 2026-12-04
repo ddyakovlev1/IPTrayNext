@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using IPTray.Net;
+using IPTray.Security;
 using IPTray.System;
 using IPTray.UI;
 
@@ -20,6 +21,12 @@ namespace IPTray
             catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            if (HasArg(args, "--killswitch-selftest"))
+            {
+                Environment.Exit(KillSwitchSelfTest.Run());
+                return;
+            }
 
             if (HasArg(args, "--gallery"))
             {

@@ -1,10 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
 using IPTray;
 using IPTray.Net;
+using IPTray.Security;
 using IPTray.System;
 using IPTray.UI;
 using IPTray.UI.Controls;
@@ -209,6 +211,41 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Wfp_StructSizes_MatchWindows()
+        {
+            Assert.Equal(200, WfpLayout.FilterSize);
+            Assert.Equal(40, WfpLayout.ConditionSize);
+            Assert.Equal(20, WfpLayout.ActionSize);
+            Assert.Equal(72, WfpLayout.SubLayerSize);
+            Assert.Equal(72, WfpLayout.SessionSize);
+        }
+
+        [Test]
+        public static void KillSwitch_EnableFailure_StaysOff()
+        {
+            KillSwitch ks = new KillSwitch(new ThrowingEngine(), delegate { return new WfpFilterSpec[0]; }, null);
+            Assert.True(!ks.Enable());
+            Assert.True(!ks.IsOn);
+            Assert.True(ks.LastError != null);
+        }
+
+        [Test]
+        public static void Adapters_FindsHappTunnel()
+        {
+            Assert.True(Adapters.IsTunnelName("happ-xray", "Happ Tunnel"));
+            Assert.True(!Adapters.IsTunnelName("Wi-Fi", "Intel Wi-Fi"));
+        }
+
+        [Test]
+        public static void WfpPlan_HasBlockAndPermits()
+        {
+            IReadOnlyList<WfpFilterSpec> plan = WfpFilterPlan.Build(100, 1, new[] { @"C:\Happ\happd.exe" });
+            Assert.True(plan.Any(f => f.Block && f.Weight == 0x1000));
+            Assert.True(plan.Any(f => !f.Block && f.Weight == 0x2000));
+            Assert.True(plan.Count >= 4);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -264,6 +301,16 @@ namespace IPTray.Tests
             Assert.Equal(1.0, Motion.EaseOut(1));
             Assert.True(Motion.EaseOut(0.5) > 0.5);
         }
+    }
+
+    internal sealed class ThrowingEngine : IKillSwitchEngine
+    {
+        public void Enable(IReadOnlyList<WfpFilterSpec> filters)
+        {
+            throw new InvalidOperationException("engine failure");
+        }
+
+        public void Disable() { }
     }
 
     internal sealed class FakeIpClient : IIpClient

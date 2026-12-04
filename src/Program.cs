@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using IPTray.Net;
+using IPTray.Proxy;
 using IPTray.Security;
 using IPTray.System;
 using IPTray.UI;
@@ -40,6 +41,12 @@ namespace IPTray
                 return;
             }
 
+            if (HasArg(args, "--proxy-demo"))
+            {
+                RunProxyDemo();
+                return;
+            }
+
             if (HasArg(args, "--panel-demo"))
             {
                 RunPanelDemo();
@@ -74,6 +81,26 @@ namespace IPTray
                     "tz=" + info.TimeZone + Environment.NewLine +
                     "ping=" + (ping.HasValue ? ping.Value.ToString("0") : "none") + Environment.NewLine +
                     "flag=" + (flag ?? "none") + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(output, "error=" + ex.Message + Environment.NewLine);
+            }
+        }
+
+        private static void RunProxyDemo()
+        {
+            string output = Path.Combine(Path.GetTempPath(), "iptray-proxy-demo.txt");
+            try
+            {
+                string oldPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "IPTray", "settings.json");
+                AppSettings settings = SettingsStore.Load(oldPath);
+                ProxyConfig config = ProxyConfig.FromSettings(settings.Proxy);
+                config.Enabled = true;
+                UpstreamTestResult result = ProxyBridge.TestUpstream(config, 20000);
+                File.WriteAllText(output, "ok=" + result.Ok + Environment.NewLine + "message=" + result.Message + Environment.NewLine);
             }
             catch (Exception ex)
             {

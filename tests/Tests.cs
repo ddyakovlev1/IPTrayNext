@@ -4,6 +4,9 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
 using IPTray;
 using IPTray.Net;
 using IPTray.Proxy;
@@ -321,6 +324,70 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void ProxyRequest_ParsesConnect()
+        {
+            ProxyRequest r = ProxyRequest.Parse("CONNECT example.com:443 HTTP/1.1", "");
+            Assert.True(r.IsConnect);
+            Assert.Equal("example.com", r.Host);
+            Assert.Equal(443, r.Port);
+        }
+
+        [Test]
+        public static void ProxyRequest_ParsesAbsoluteUri()
+        {
+            ProxyRequest r = ProxyRequest.Parse("GET http://example.com/a HTTP/1.1", "");
+            Assert.Equal("example.com", r.Host);
+            Assert.Equal(80, r.Port);
+            Assert.Equal("/a", r.AbsoluteUri);
+        }
+
+        [Test]
+        public static void Socks5_AuthBytes()
+        {
+            byte[] b = Socks5Client.BuildAuth("u", "p");
+            Assert.Equal(5, b.Length);
+            Assert.Equal(1, (int)b[0]);
+            Assert.Equal(1, (int)b[1]);
+            Assert.Equal((byte)'u', b[2]);
+            Assert.Equal(1, (int)b[3]);
+            Assert.Equal((byte)'p', b[4]);
+        }
+
+        [Test]
+        public static void Bridge_RelaysConnectThroughLocalUpstream()
+        {
+            using (EchoUpstream upstream = new EchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    NetworkStream stream = client.GetStream();
+                    WriteAscii(stream, "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n");
+                    Assert.True(ReadAscii(stream).Contains("200"));
+                    WriteAscii(stream, "ping");
+                    Assert.Equal("ping", ReadAscii(stream));
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_TunnelGone_Returns502()
+        {
+            using (EchoUpstream upstream = new EchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                bridge.SetTunnelCheck(delegate { return false; });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(), "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n");
+                    Assert.True(ReadAscii(client.GetStream()).Contains("502"));
+                }
+            }
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -375,6 +442,83 @@ namespace IPTray.Tests
             Assert.Equal(0.0, Motion.EaseOut(0));
             Assert.Equal(1.0, Motion.EaseOut(1));
             Assert.True(Motion.EaseOut(0.5) > 0.5);
+        }
+
+        private static void WriteAscii(NetworkStream stream, string text)
+        {
+            TestIo.WriteAscii(stream, text);
+        }
+
+        private static string ReadAscii(NetworkStream stream)
+        {
+            return TestIo.ReadAscii(stream);
+        }
+    }
+
+    internal sealed class EchoUpstream : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+
+        public int Port { get; private set; }
+
+        public EchoUpstream()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            try
+            {
+                using (TcpClient client = _listener.AcceptTcpClient())
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    TestIo.WriteAscii(stream, "HTTP/1.1 200 Connection Established\r\n\r\n");
+                    while (true)
+                    {
+                        read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal static class TestIo
+    {
+        public static void WriteAscii(NetworkStream stream, string text)
+        {
+            byte[] data = Encoding.ASCII.GetBytes(text);
+            stream.Write(data, 0, data.Length);
+            stream.Flush();
+        }
+
+        public static string ReadAscii(NetworkStream stream)
+        {
+            stream.ReadTimeout = 2000;
+            byte[] buffer = new byte[4096];
+            int read = stream.Read(buffer, 0, buffer.Length);
+            return Encoding.ASCII.GetString(buffer, 0, read);
         }
     }
 

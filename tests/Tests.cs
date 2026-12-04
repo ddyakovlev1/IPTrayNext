@@ -421,6 +421,57 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void TzMap_KnownPairs()
+        {
+            Assert.Equal("Mountain Standard Time", TzMap.WindowsId("America/Denver"));
+            Assert.Equal("America/Denver", TzMap.IanaFor("Mountain Standard Time"));
+            Assert.Equal("Russian Standard Time", TzMap.WindowsId("Europe/Moscow"));
+        }
+
+        [Test]
+        public static void TimeZone_ApplyAndRestore()
+        {
+            FakeTzUtil tz = new FakeTzUtil("Russian Standard Time");
+            TimeZoneSettings s = new TimeZoneSettings { Enabled = true };
+            TimeZoneController c = new TimeZoneController(s, delegate { }, tz, delegate { return DateTime.UtcNow; });
+            c.Apply("America/Denver");
+            Assert.Equal("Mountain Standard Time", tz.CurrentId);
+            Assert.True(s.Owned);
+            c.Restore();
+            Assert.Equal("Russian Standard Time", tz.CurrentId);
+            Assert.True(!s.Owned);
+        }
+
+        [Test]
+        public static void TimeZone_DoesNotOverrideUserChange()
+        {
+            FakeTzUtil tz = new FakeTzUtil("Russian Standard Time");
+            TimeZoneSettings s = new TimeZoneSettings { Enabled = true };
+            TimeZoneController c = new TimeZoneController(s, delegate { }, tz, delegate { return DateTime.UtcNow; });
+            c.Apply("America/Denver");
+            tz.CurrentId = "Tokyo Standard Time";
+            c.Restore();
+            Assert.Equal("Tokyo Standard Time", tz.CurrentId);
+        }
+
+        [Test]
+        public static void TimeZone_Recover_RestoresOwned()
+        {
+            FakeTzUtil tz = new FakeTzUtil("Mountain Standard Time");
+            TimeZoneSettings s = new TimeZoneSettings
+            {
+                Enabled = true,
+                Owned = true,
+                Backup = "Russian Standard Time",
+                Applied = "Mountain Standard Time"
+            };
+            TimeZoneController c = new TimeZoneController(s, delegate { }, tz, delegate { return DateTime.UtcNow; });
+            c.Recover();
+            Assert.Equal("Russian Standard Time", tz.CurrentId);
+            Assert.True(!s.Owned);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -552,6 +603,21 @@ namespace IPTray.Tests
             byte[] buffer = new byte[4096];
             int read = stream.Read(buffer, 0, buffer.Length);
             return Encoding.ASCII.GetString(buffer, 0, read);
+        }
+    }
+
+    internal sealed class FakeTzUtil : ITzUtil
+    {
+        public string CurrentId;
+
+        public FakeTzUtil(string currentId) { CurrentId = currentId; }
+
+        public string Current() { return CurrentId; }
+
+        public bool Set(string windowsId)
+        {
+            CurrentId = windowsId;
+            return true;
         }
     }
 

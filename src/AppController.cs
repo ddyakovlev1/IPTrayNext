@@ -72,6 +72,8 @@ namespace IPTray
             get { return _state; }
         }
 
+        public event Action<IpInfo> IpUpdated;
+
         public void Start()
         {
             if (_stopped)
@@ -193,6 +195,13 @@ namespace IPTray
 
             UpdateTray(info, flag, error);
             Render();
+
+            if (error == null && info != null)
+            {
+                Action<IpInfo> handler = IpUpdated;
+                if (handler != null)
+                    handler(info);
+            }
         }
 
         private void FetchPing(int generation)

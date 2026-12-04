@@ -1,0 +1,82 @@
+param(
+    [string]$Source = 'C:\Users\Danil\Documents\KillSwitch\iptray\tzmap_data.py',
+    [string]$Out = (Join-Path $PSScriptRoot '..\src\System\TzMap.cs')
+)
+$text = [System.IO.File]::ReadAllText($Source)
+$split = $text.IndexOf('WINDOWS_TO_IANA')
+if ($split -lt 0) { throw 'WINDOWS_TO_IANA not found' }
+$ianaBlock = $text.Substring(0, $split)
+$winBlock = $text.Substring($split)
+$rx = [regex]"'([^']+)':\s*'([^']+)'"
+$iana = $rx.Matches($ianaBlock)
+$win = $rx.Matches($winBlock)
+if ($iana.Count -eq 0 -or $win.Count -eq 0) { throw 'No mappings parsed' }
+
+$sb = New-Object System.Text.StringBuilder
+[void]$sb.AppendLine('using System;')
+[void]$sb.AppendLine('using System.Collections.Generic;')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('namespace IPTray.System')
+[void]$sb.AppendLine('{')
+[void]$sb.AppendLine('    public static class TzMap')
+[void]$sb.AppendLine('    {')
+[void]$sb.AppendLine('        private static readonly Dictionary<string, string> IanaToWindows = new Dictionary<string, string>')
+[void]$sb.AppendLine('        {')
+foreach ($m in $iana) {
+    [void]$sb.AppendLine('            { "' + $m.Groups[1].Value + '", "' + $m.Groups[2].Value + '" },')
+}
+[void]$sb.AppendLine('        };')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('        private static readonly Dictionary<string, string> WindowsToIana = new Dictionary<string, string>')
+[void]$sb.AppendLine('        {')
+foreach ($m in $win) {
+    [void]$sb.AppendLine('            { "' + $m.Groups[1].Value + '", "' + $m.Groups[2].Value + '" },')
+}
+[void]$sb.AppendLine('        };')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('        private static readonly Dictionary<string, string> Aliases = new Dictionary<string, string>')
+[void]$sb.AppendLine('        {')
+[void]$sb.AppendLine('            { "Europe/Kyiv", "Europe/Kiev" },')
+[void]$sb.AppendLine('            { "Europe/Uzhgorod", "Europe/Kiev" },')
+[void]$sb.AppendLine('            { "Europe/Zaporozhye", "Europe/Kiev" },')
+[void]$sb.AppendLine('            { "Asia/Kolkata", "Asia/Calcutta" },')
+[void]$sb.AppendLine('            { "Asia/Ho_Chi_Minh", "Asia/Saigon" },')
+[void]$sb.AppendLine('            { "Asia/Yangon", "Asia/Rangoon" },')
+[void]$sb.AppendLine('            { "Asia/Kathmandu", "Asia/Katmandu" },')
+[void]$sb.AppendLine('            { "America/Nuuk", "America/Godthab" },')
+[void]$sb.AppendLine('            { "Pacific/Kanton", "Pacific/Enderbury" },')
+[void]$sb.AppendLine('            { "Atlantic/Faroe", "Atlantic/Faeroe" },')
+[void]$sb.AppendLine('        };')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('        public static string WindowsId(string iana)')
+[void]$sb.AppendLine('        {')
+[void]$sb.AppendLine('            if (string.IsNullOrEmpty(iana)) return null;')
+[void]$sb.AppendLine('            string name = iana.Trim();')
+[void]$sb.AppendLine('            if (name.Length == 0) return null;')
+[void]$sb.AppendLine('            string value;')
+[void]$sb.AppendLine('            if (IanaToWindows.TryGetValue(name, out value)) return value;')
+[void]$sb.AppendLine('            string alias;')
+[void]$sb.AppendLine('            if (Aliases.TryGetValue(name, out alias) && IanaToWindows.TryGetValue(alias, out value)) return value;')
+[void]$sb.AppendLine('            string[] parts = name.Split(''/'');')
+[void]$sb.AppendLine('            if (parts.Length == 3)')
+[void]$sb.AppendLine('            {')
+[void]$sb.AppendLine('                string nested = parts[0] + "/" + parts[2];')
+[void]$sb.AppendLine('                if (IanaToWindows.TryGetValue(nested, out value)) return value;')
+[void]$sb.AppendLine('                if (Aliases.TryGetValue(nested, out alias) && IanaToWindows.TryGetValue(alias, out value)) return value;')
+[void]$sb.AppendLine('            }')
+[void]$sb.AppendLine('            return null;')
+[void]$sb.AppendLine('        }')
+[void]$sb.AppendLine('')
+[void]$sb.AppendLine('        public static string IanaFor(string windowsId)')
+[void]$sb.AppendLine('        {')
+[void]$sb.AppendLine('            if (string.IsNullOrEmpty(windowsId)) return null;')
+[void]$sb.AppendLine('            string value;')
+[void]$sb.AppendLine('            return WindowsToIana.TryGetValue(windowsId.Trim(), out value) ? value : null;')
+[void]$sb.AppendLine('        }')
+[void]$sb.AppendLine('    }')
+[void]$sb.AppendLine('}')
+
+$dir = Split-Path -Parent $Out
+if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir | Out-Null }
+[System.IO.File]::WriteAllText($Out, $sb.ToString(), (New-Object System.Text.UTF8Encoding($false)))
+Write-Host "TzMap.cs: $Out ($($iana.Count) IANA, $($win.Count) Windows)"

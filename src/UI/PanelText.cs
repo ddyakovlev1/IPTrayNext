@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using IPTray.System;
 
 namespace IPTray.UI
 {
@@ -112,18 +113,31 @@ namespace IPTray.UI
 
         private static string FormatZone(string iana, int? offset, DateTime time, bool real)
         {
-            if (string.IsNullOrEmpty(iana) && !offset.HasValue)
-                return "—";
+            if (!string.IsNullOrEmpty(iana))
+            {
+                string windowsId = TzMap.WindowsId(iana);
+                if (!string.IsNullOrEmpty(windowsId))
+                {
+                    try
+                    {
+                        TimeZoneInfo zone = TimeZoneInfo.FindSystemTimeZoneById(windowsId);
+                        DateTime utc = DateTime.SpecifyKind(time, DateTimeKind.Utc);
+                        DateTime local = TimeZoneInfo.ConvertTimeFromUtc(utc, zone);
+                        return iana + " · " + local.ToString("HH:mm", CultureInfo.InvariantCulture);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
 
-            DateTime local = offset.HasValue
-                ? time.AddSeconds(offset.Value)
-                : (real ? time.ToLocalTime() : time);
+            if (offset.HasValue)
+            {
+                DateTime local = time.AddSeconds(offset.Value);
+                return FormatOffset(offset.Value) + " · " + local.ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
 
-            string prefix = !string.IsNullOrEmpty(iana)
-                ? iana
-                : FormatOffset(offset.Value);
-
-            return prefix + " · " + local.ToString("HH:mm", CultureInfo.InvariantCulture);
+            return "—";
         }
 
         private static string FormatOffset(int seconds)

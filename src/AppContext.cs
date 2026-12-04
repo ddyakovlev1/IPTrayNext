@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
+using IPTray.Net;
 using IPTray.Proxy;
 using IPTray.Security;
 using IPTray.System;
@@ -19,6 +20,7 @@ namespace IPTray
         private readonly AppController _controller;
         private readonly KillSwitch _killSwitch;
         private readonly ProxyBridge _proxyBridge;
+        private readonly TimeZoneController _timezone;
         private ProxyForm _proxyForm;
         private TrayMenuForm _menu;
         private DateTime _lastPanelHide = DateTime.MinValue;
@@ -38,6 +40,13 @@ namespace IPTray
         public AppContext(AppSettings settings, bool showPanel, bool showProxy)
         {
             _settings = settings;
+            _timezone = new TimeZoneController(
+                settings.Timezone,
+                SaveSettings,
+                new TzUtil(),
+                delegate { return DateTime.UtcNow; });
+            try { _timezone.Recover(); }
+            catch (Exception ex) { Log.Error("Не удалось восстановить часовой пояс", ex); }
 
             _trayIcon = Theme.AppIcon();
             _tray = new NotifyIcon();
@@ -56,7 +65,7 @@ namespace IPTray
             _panel.RefreshAll += delegate { _controller.RefreshAll(); };
             _panel.ToggleKillSwitch += delegate { ToggleKillSwitch(); };
             _panel.ToggleProxy += delegate { ToggleProxy(); };
-            _panel.ToggleTimezone += delegate { };
+            _panel.ToggleTimezone += delegate { ToggleTimezone(); };
             _panel.OpenProxy += delegate { OpenProxyWindow(); };
 
             _controller = new AppController(
@@ -69,6 +78,9 @@ namespace IPTray
             _controller.State.LocalPort = settings.Proxy.LocalPort;
             _controller.State.KillSwitchAvailable = Admin.IsElevated();
             _controller.State.TimezoneAvailable = Admin.IsElevated();
+            _controller.State.TimezoneOn = settings.Timezone.Enabled;
+            _controller.State.ZoneReal = _timezone.RealIana() ?? "";
+            _controller.IpUpdated += OnIpUpdated;
 
             _killSwitch = new KillSwitch(
                 new WfpEngine(),
@@ -150,6 +162,9 @@ namespace IPTray
                     break;
                 case MenuAction.ToggleProxy:
                     ToggleProxy();
+                    break;
+                case MenuAction.ToggleTimezone:
+                    ToggleTimezone();
                     break;
                 case MenuAction.OpenProxy:
                     OpenProxyWindow();
@@ -294,17 +309,78 @@ namespace IPTray
             thread.Start();
         }
 
+        private void SaveSettings()
+        {
+            SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+        }
+
+        private void OnIpUpdated(IpInfo info)
+        {
+            try
+            {
+                _timezone.Apply(info.TimeZone);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Не удалось применить часовой пояс IP", ex);
+            }
+            _controller.State.ZoneReal = _timezone.RealIana() ?? "";
+            _panel.Render(_controller.State);
+        }
+
+        private void ToggleTimezone()
+        {
+            if (!_controller.State.TimezoneAvailable)
+                return;
+            bool enabled = !_settings.Timezone.Enabled;
+            try
+            {
+                _timezone.SetEnabled(enabled);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Не удалось переключить часовой пояс", ex);
+                return;
+            }
+            _controller.State.TimezoneOn = enabled;
+            if (enabled && _controller.State.Ip != null)
+                _timezone.Apply(_controller.State.Ip.TimeZone);
+            _controller.State.ZoneReal = _timezone.RealIana() ?? "";
+            _panel.Render(_controller.State);
+            if (_proxyForm != null)
+                _proxyForm.SetTimezoneState(enabled);
+        }
+
         private void OnTimezoneChanged(bool enabled)
         {
-            _settings.Timezone.Enabled = enabled;
-            SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+            if (!_controller.State.TimezoneAvailable)
+            {
+                if (_proxyForm != null)
+                    _proxyForm.SetTimezoneState(false);
+                return;
+            }
+            try
+            {
+                _timezone.SetEnabled(enabled);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Не удалось переключить часовой пояс", ex);
+                if (_proxyForm != null)
+                    _proxyForm.SetTimezoneState(!enabled);
+                return;
+            }
             _controller.State.TimezoneOn = enabled;
-            _panel.Update(_controller.State);
+            if (enabled && _controller.State.Ip != null)
+                _timezone.Apply(_controller.State.Ip.TimeZone);
+            _controller.State.ZoneReal = _timezone.RealIana() ?? "";
+            _panel.Render(_controller.State);
         }
 
         private void ExitApplication()
         {
             _killSwitch.Disable();
+            _timezone.Restore();
             _proxyBridge.Stop();
             if (_proxyForm != null)
             {
@@ -330,6 +406,8 @@ namespace IPTray
         {
             if (_killSwitch != null)
                 _killSwitch.Disable();
+            if (_timezone != null)
+                _timezone.Restore();
             if (_proxyBridge != null)
                 _proxyBridge.Stop();
             if (_proxyForm != null)

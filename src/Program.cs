@@ -62,7 +62,10 @@ namespace IPTray
             {
                 if (guard == null)
                     return;
-                Application.Run(new AppContext(settings, HasArg(args, "--show-panel")));
+                Application.Run(new AppContext(
+                    settings,
+                    HasArg(args, "--show-panel"),
+                    HasArg(args, "--proxy-window")));
             }
         }
 

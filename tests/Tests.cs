@@ -388,6 +388,39 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void ProxyFormModel_DirtyTracksFields()
+        {
+            ProxyFormModel m = new ProxyFormModel(ProxyConfig.Parse("user:pass@example.com:1080"));
+            Assert.True(!m.Dirty);
+            m.SetField("host", "other.example.com");
+            Assert.True(m.Dirty);
+        }
+
+        [Test]
+        public static void ProxyFormModel_MasterSwitchInvalid_StaysOff()
+        {
+            ProxyFormModel m = new ProxyFormModel(new ProxyConfig { LocalPort = 18080 });
+            m.SetField("host", "");
+            ProxyConfig cfg;
+            string error;
+            Assert.True(!m.TryBuild(out cfg, out error));
+            Assert.True(error.Length > 0);
+        }
+
+        [Test]
+        public static void ProxyFormModel_ValidConfigBuilds()
+        {
+            ProxyFormModel m = new ProxyFormModel(new ProxyConfig { LocalPort = 18080 });
+            m.SetField("host", "example.com");
+            m.SetField("port", "1080");
+            ProxyConfig cfg;
+            string error;
+            Assert.True(m.TryBuild(out cfg, out error));
+            Assert.Equal("example.com", cfg.Host);
+            Assert.Equal(1080, cfg.Port);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())

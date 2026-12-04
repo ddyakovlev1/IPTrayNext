@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using System.Windows.Forms;
+using IPTray.Proxy;
 using IPTray.Security;
 using IPTray.System;
 using IPTray.UI;
@@ -16,6 +18,8 @@ namespace IPTray
         private readonly PanelForm _panel;
         private readonly AppController _controller;
         private readonly KillSwitch _killSwitch;
+        private readonly ProxyBridge _proxyBridge;
+        private ProxyForm _proxyForm;
         private TrayMenuForm _menu;
         private DateTime _lastPanelHide = DateTime.MinValue;
 
@@ -23,11 +27,15 @@ namespace IPTray
         {
         }
 
-        public AppContext(AppSettings settings) : this(settings, false)
+        public AppContext(AppSettings settings) : this(settings, false, false)
         {
         }
 
-        public AppContext(AppSettings settings, bool showPanel)
+        public AppContext(AppSettings settings, bool showPanel) : this(settings, showPanel, false)
+        {
+        }
+
+        public AppContext(AppSettings settings, bool showPanel, bool showProxy)
         {
             _settings = settings;
 
@@ -47,9 +55,9 @@ namespace IPTray
             _panel.RefreshPing += delegate { _controller.RefreshPing(); };
             _panel.RefreshAll += delegate { _controller.RefreshAll(); };
             _panel.ToggleKillSwitch += delegate { ToggleKillSwitch(); };
-            _panel.ToggleProxy += delegate { };
+            _panel.ToggleProxy += delegate { ToggleProxy(); };
             _panel.ToggleTimezone += delegate { };
-            _panel.OpenProxy += delegate { };
+            _panel.OpenProxy += delegate { OpenProxyWindow(); };
 
             _controller = new AppController(
                 new IpClientAdapter(),
@@ -66,6 +74,7 @@ namespace IPTray
                 new WfpEngine(),
                 BuildKillSwitchPlan,
                 Log.Error);
+            _proxyBridge = new ProxyBridge();
 
             if (settings.KillSwitch && _controller.State.KillSwitchAvailable)
             {
@@ -77,7 +86,11 @@ namespace IPTray
 
             _controller.Start();
 
-            if (showPanel)
+            if (showProxy)
+            {
+                OpenProxyWindow();
+            }
+            else if (showPanel)
             {
                 _controller.RefreshAll();
                 _panel.ShowPanel();
@@ -135,6 +148,12 @@ namespace IPTray
                 case MenuAction.ToggleKillSwitch:
                     ToggleKillSwitch();
                     break;
+                case MenuAction.ToggleProxy:
+                    ToggleProxy();
+                    break;
+                case MenuAction.OpenProxy:
+                    OpenProxyWindow();
+                    break;
                 case MenuAction.Exit:
                     ExitApplication();
                     break;
@@ -167,9 +186,132 @@ namespace IPTray
             _panel.Update(_controller.State);
         }
 
+        private void OpenProxyWindow()
+        {
+            if (_proxyForm != null && !_proxyForm.IsDisposed)
+            {
+                _proxyForm.Activate();
+                return;
+            }
+
+            ProxyConfig config = ProxyConfig.FromSettings(_settings.Proxy);
+            _proxyForm = new ProxyForm(
+                config,
+                delegate { return _proxyBridge.Status(); },
+                _settings.Timezone.Enabled);
+            _proxyForm.SaveRequested += OnProxySave;
+            _proxyForm.TestRequested += OnProxyTest;
+            _proxyForm.TimezoneChanged += OnTimezoneChanged;
+            _proxyForm.ClosedEvent += delegate { _proxyForm = null; };
+            _panel.HidePanel();
+            _proxyForm.Show();
+            _proxyForm.Activate();
+        }
+
+        private void ToggleProxy()
+        {
+            if (!_controller.State.ProxyConfigured)
+            {
+                OpenProxyWindow();
+                return;
+            }
+            ProxyConfig config = ProxyConfig.FromSettings(_settings.Proxy);
+            OnProxySave(config, !_controller.State.ProxyEnabled);
+        }
+
+        private void OnProxySave(ProxyConfig config, bool enabled)
+        {
+            config.Enabled = enabled;
+            _settings.Proxy = config.ToSettings();
+            _settings.Proxy.Enabled = enabled;
+            SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+
+            _controller.State.ProxyConfigured = config.IsConfigured();
+            _controller.State.LocalPort = config.LocalPort;
+            _controller.State.ProxyError = "";
+
+            if (enabled)
+            {
+                if (_proxyBridge.Running)
+                    _proxyBridge.Stop();
+                try
+                {
+                    _proxyBridge.Start(config);
+                    _controller.State.ProxyEnabled = true;
+                    _controller.State.ProxyRunning = true;
+                    if (_proxyForm != null)
+                        _proxyForm.ShowTestResult(true, "Мост запущен на 127.0.0.1:" + _proxyBridge.Port);
+                }
+                catch (Exception ex)
+                {
+                    _settings.Proxy.Enabled = false;
+                    SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+                    _controller.State.ProxyEnabled = false;
+                    _controller.State.ProxyRunning = false;
+                    _controller.State.ProxyError = ex.Message;
+                    if (_proxyForm != null)
+                    {
+                        _proxyForm.ShowTestResult(false, ex.Message);
+                        _proxyForm.SetEnabledState(false);
+                    }
+                }
+            }
+            else
+            {
+                _proxyBridge.Stop();
+                _controller.State.ProxyEnabled = false;
+                _controller.State.ProxyRunning = false;
+                if (_proxyForm != null)
+                    _proxyForm.ShowTestResult(true, "Мост выключен");
+            }
+
+            _panel.Update(_controller.State);
+        }
+
+        private void OnProxyTest(ProxyConfig config)
+        {
+            Thread thread = new Thread(new ThreadStart(delegate
+            {
+                UpstreamTestResult result = ProxyBridge.TestUpstream(config, 20000);
+                ProxyForm form = _proxyForm;
+                if (form != null && !form.IsDisposed)
+                {
+                    try
+                    {
+                        form.BeginInvoke(new Action(delegate
+                        {
+                            if (_proxyForm != null)
+                                _proxyForm.ShowTestResult(result.Ok, result.Message);
+                        }));
+                    }
+                    catch
+                    {
+                    }
+                }
+            }));
+            thread.IsBackground = true;
+            thread.Name = "iptray-proxy-test";
+            thread.Start();
+        }
+
+        private void OnTimezoneChanged(bool enabled)
+        {
+            _settings.Timezone.Enabled = enabled;
+            SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+            _controller.State.TimezoneOn = enabled;
+            _panel.Update(_controller.State);
+        }
+
         private void ExitApplication()
         {
             _killSwitch.Disable();
+            _proxyBridge.Stop();
+            if (_proxyForm != null)
+            {
+                _proxyForm.Close();
+                _proxyForm.Dispose();
+                _proxyForm = null;
+            }
             _controller.Dispose();
             _panel.Close();
             _panel.Dispose();
@@ -188,6 +330,14 @@ namespace IPTray
         {
             if (_killSwitch != null)
                 _killSwitch.Disable();
+            if (_proxyBridge != null)
+                _proxyBridge.Stop();
+            if (_proxyForm != null)
+            {
+                _proxyForm.Close();
+                _proxyForm.Dispose();
+                _proxyForm = null;
+            }
             if (_controller != null)
                 _controller.Dispose();
             if (_panel != null)

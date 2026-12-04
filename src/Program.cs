@@ -11,12 +11,19 @@ namespace IPTray
         private static extern bool SetProcessDPIAware();
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             try { SetProcessDPIAware(); }
             catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            if (HasArg(args, "--gallery"))
+            {
+                Application.Run(new GalleryForm());
+                return;
+            }
+
             Application.Run(new Form
             {
                 Text = "IP Tray Next",
@@ -24,6 +31,18 @@ namespace IPTray
                 Width = 360,
                 Height = 200
             });
+        }
+
+        private static bool HasArg(string[] args, string value)
+        {
+            if (args == null)
+                return false;
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], value, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
     }
 }

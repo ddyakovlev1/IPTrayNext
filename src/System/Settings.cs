@@ -74,6 +74,7 @@ namespace IPTray.System
         public static string LastError = "";
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        private static readonly object Gate = new object();
 
         public static AppSettings Load(string path)
         {
@@ -135,6 +136,14 @@ namespace IPTray.System
         }
 
         public static void Save(string path, AppSettings settings)
+        {
+            lock (Gate)
+            {
+                SaveCore(path, settings);
+            }
+        }
+
+        private static void SaveCore(string path, AppSettings settings)
         {
             Dictionary<string, object> proxy = new Dictionary<string, object>();
             proxy["enabled"] = settings.Proxy.Enabled;

@@ -82,6 +82,11 @@ namespace IPTray.Proxy
             }
             catch
             {
+                // A partial write must not leave Windows pointing at a dead bridge.
+                try { WriteBackup(Backup); }
+                catch { }
+                Backup = null;
+                Notify();
                 return false;
             }
             Owned = true;

@@ -8,6 +8,43 @@ using System.Text;
 
 namespace IPTray.Net
 {
+    public static class RU_GEO_URLS
+    {
+        public static readonly string[] Urls =
+        {
+            "https://www.ipdeny.com/ipblocks/data/countries/ru.zone",
+            "https://www.ipdeny.com/ipv6/ipaddresses/blocks/ru.zone"
+        };
+    }
+
+    public interface IGeoDownloader
+    {
+        string Get(string url, int timeoutMs);
+    }
+
+    public sealed class HttpGeoDownloader : IGeoDownloader
+    {
+        public string Get(string url, int timeoutMs)
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+            }
+            catch
+            {
+            }
+
+            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+            request.AllowAutoRedirect = false;
+            request.Timeout = timeoutMs;
+            request.ReadWriteTimeout = timeoutMs;
+            request.UserAgent = "IPTray/1.0";
+            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+            using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+                return reader.ReadToEnd();
+        }
+    }
+
     public sealed class GeoList
     {
         private readonly List<BigInteger> _v4Starts = new List<BigInteger>();
@@ -116,6 +153,31 @@ namespace IPTray.Net
             if (index < 0)
                 index = ~index - 1;
             return index >= 0 && value <= ends[index];
+        }
+
+        public static GeoList Download(IGeoDownloader downloader, int timeoutMs = 10000)
+        {
+            if (downloader == null)
+                return new GeoList();
+
+            StringBuilder all = new StringBuilder();
+            int loaded = 0;
+            string[] urls = RU_GEO_URLS.Urls;
+            for (int i = 0; i < urls.Length; i++)
+            {
+                string text;
+                try { text = downloader.Get(urls[i], timeoutMs); }
+                catch { continue; }
+                if (string.IsNullOrEmpty(text))
+                    continue;
+                if (all.Length > 0)
+                    all.Append('\n');
+                all.Append(text);
+                loaded++;
+            }
+            if (loaded == 0)
+                return new GeoList();
+            return Parse(all.ToString());
         }
 
         public static GeoList Load(string path)

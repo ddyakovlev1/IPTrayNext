@@ -332,6 +332,12 @@ namespace IPTray.Proxy
                     up.Write(rest, 0, rest.Length);
                 _lastError = "";
                 _blocked = false;
+                // The 20s timeout covers the upstream handshake only; long-lived
+                // SSH/SSE/WebSocket relays must not be cut for inactivity.
+                client.ReadTimeout = Timeout.Infinite;
+                client.WriteTimeout = Timeout.Infinite;
+                up.ReadTimeout = Timeout.Infinite;
+                up.WriteTimeout = Timeout.Infinite;
                 Relay(client, up);
             }
         }
@@ -370,6 +376,12 @@ namespace IPTray.Proxy
                     up.Write(rest, 0, rest.Length);
                 _lastError = "";
                 _blocked = false;
+                // The 20s timeout covers the upstream handshake only; long-lived
+                // SSH/SSE/WebSocket relays must not be cut for inactivity.
+                client.ReadTimeout = Timeout.Infinite;
+                client.WriteTimeout = Timeout.Infinite;
+                up.ReadTimeout = Timeout.Infinite;
+                up.WriteTimeout = Timeout.Infinite;
                 Relay(client, up);
             }
         }

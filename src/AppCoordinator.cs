@@ -214,8 +214,10 @@ namespace IPTray
             _hasTunnel = hasTunnel;
         }
 
+        public AppSettings Settings { get { return _settings; } }
         public bool ProxyEnabled { get { return _settings.Proxy.Enabled; } }
         public bool ProxyRunning { get { return _proxy.Running; } }
+        public bool ProxyBlocked { get; private set; }
         public bool KillSwitchOn { get { return _killSwitch.IsOn; } }
 
         public void Start()
@@ -273,26 +275,58 @@ namespace IPTray
             if (_proxy.Running)
                 StopProxyInternal(true);
             if (_killSwitch.IsOn && _hasTunnel != null && !_hasTunnel())
+            {
+                ProxyBlocked = true;
+                SaveConfig(config, true);
                 return false;
+            }
 
+            SaveConfig(config, true);
             if (!_proxy.Start(config))
+            {
+                ProxyBlocked = false;
+                SaveConfig(config, false);
                 return false;
+            }
 
             ProxyStatus status = _proxy.Status();
             if (!_systemProxy.Apply(status.LocalPort))
             {
                 _proxy.Stop();
-                _settings.Proxy.Enabled = false;
-                _save();
+                ProxyBlocked = false;
+                SaveConfig(config, false);
                 return false;
             }
 
-            _settings.Proxy = config.ToSettings();
-            _settings.Proxy.Enabled = true;
             _settings.SystemProxyBackup = _systemProxy.Backup;
             _settings.SystemProxyOwned = _systemProxy.Owned;
+            ProxyBlocked = false;
             _save();
             return true;
+        }
+
+        // Persists edited fields even when the bridge is off or failed to start,
+        // so "Сохранить" never silently discards the form.
+        public bool SaveProxyConfig(ProxyConfig config, bool enabled)
+        {
+            if (config == null || !config.IsConfigured())
+                return false;
+            if (!enabled)
+            {
+                _proxyWanted = false;
+                ProxyBlocked = false;
+                StopProxyInternal(false);
+                SaveConfig(config, false);
+                return true;
+            }
+            return StartProxy(config);
+        }
+
+        private void SaveConfig(ProxyConfig config, bool enabled)
+        {
+            _settings.Proxy = config.ToSettings();
+            _settings.Proxy.Enabled = enabled;
+            _save();
         }
 
         public void StopProxy()
@@ -306,7 +340,7 @@ namespace IPTray
             _proxyWanted = keepWanted;
             _systemProxy.Restore();
             _proxy.Stop();
-            _settings.Proxy.Enabled = false;
+            _settings.Proxy.Enabled = keepWanted;
             _settings.SystemProxyOwned = false;
             _settings.SystemProxyBackup = new SystemProxyBackup();
             _save();
@@ -314,15 +348,17 @@ namespace IPTray
 
         public void OnNetworkChanged()
         {
-            if (!_proxyWanted)
-                return;
             bool tunnel = _hasTunnel == null || _hasTunnel();
             if (_killSwitch.IsOn && !tunnel)
             {
-                if (_proxy.Running)
+                ProxyBlocked = true;
+                if (_proxyWanted && _proxy.Running)
                     StopProxyInternal(true);
                 return;
             }
+            ProxyBlocked = false;
+            if (!_proxyWanted)
+                return;
             if (!_proxy.Running)
                 StartProxy(ProxyConfig.FromSettings(_settings.Proxy));
         }
@@ -337,8 +373,16 @@ namespace IPTray
                 _killSwitch.Enable();
 
             _settings.KillSwitch = _killSwitch.IsOn;
-            if (_killSwitch.IsOn && _hasTunnel != null && !_hasTunnel() && _proxy.Running)
-                StopProxyInternal(true);
+            if (_killSwitch.IsOn && _hasTunnel != null && !_hasTunnel())
+            {
+                ProxyBlocked = _proxyWanted;
+                if (_proxy.Running)
+                    StopProxyInternal(true);
+            }
+            else
+            {
+                ProxyBlocked = false;
+            }
             _save();
             return _killSwitch.IsOn;
         }

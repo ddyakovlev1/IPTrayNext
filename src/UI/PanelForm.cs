@@ -402,8 +402,21 @@ namespace IPTray.UI
             _killSwitch.Enabled = state.KillSwitchAvailable;
             _killSwitch.SetOn(state.KillSwitchOn, false);
             _killTitle.ForeColor = state.KillSwitchAvailable ? Tokens.Ink : Tokens.Ink3;
-            _killSub.Text = state.KillSwitchAvailable ? "Блокировать трафик мимо VPN" : "Нужны права администратора";
-            _killSub.ForeColor = state.KillSwitchAvailable ? Tokens.Ink2 : Tokens.Warning;
+            if (!state.KillSwitchAvailable)
+            {
+                _killSub.Text = "Нужны права администратора";
+                _killSub.ForeColor = Tokens.Warning;
+            }
+            else if (!string.IsNullOrEmpty(state.KillSwitchError))
+            {
+                _killSub.Text = state.KillSwitchError;
+                _killSub.ForeColor = Tokens.Warning;
+            }
+            else
+            {
+                _killSub.Text = "Блокировать трафик мимо VPN";
+                _killSub.ForeColor = Tokens.Ink2;
+            }
 
             ProxyView view = new ProxyView();
             view.Configured = state.ProxyConfigured;

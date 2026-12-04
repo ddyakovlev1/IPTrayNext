@@ -27,6 +27,10 @@ namespace IPTray
         private readonly AppCoordinator _coordinator;
         private ProxyForm _proxyForm;
         private TrayMenuForm _menu;
+        private global::System.Windows.Forms.Timer _killTimer;
+        private readonly object _gate = new object();
+        private GeoList _geo;
+        private DateTime _geoFetchedAt = DateTime.MinValue;
         private DateTime _lastPanelHide = DateTime.MinValue;
 
         public AppContext() : this(new AppSettings())
@@ -75,7 +79,12 @@ namespace IPTray
                 new PingAdapter(),
                 _panel,
                 new TraySink(_tray),
-                delegate { return null; });
+                delegate
+                {
+                    // IP, flag and timezone must show the address applications
+                    // actually get through the local bridge.
+                    return _proxyBridge != null && _proxyBridge.Running ? _proxyBridge.HttpUrl : null;
+                });
             _controller.State.ProxyConfigured = settings.Proxy.Host.Length > 0 && settings.Proxy.Port > 0;
             _controller.State.LocalPort = settings.Proxy.LocalPort;
             _controller.State.KillSwitchAvailable = Admin.IsElevated();
@@ -86,6 +95,9 @@ namespace IPTray
             _controller.NetworkChanged += delegate
             {
                 _coordinator.OnNetworkChanged();
+                if (_killSwitch.IsOn)
+                    _killSwitch.Refresh();
+                _controller.State.ProxyBlocked = _coordinator.ProxyBlocked;
                 _controller.State.ProxyEnabled = _settings.Proxy.Enabled && _proxyBridge.Running;
                 _controller.State.ProxyRunning = _proxyBridge.Running;
                 _controller.State.ProxyError = _proxyBridge.LastError ?? "";
@@ -107,6 +119,25 @@ namespace IPTray
                 return !_killSwitch.IsOn || Adapters.TunnelLuid().HasValue;
             });
             _systemProxy = new SystemProxy(new RegistryStore());
+
+            if (settings.KillSwitch && _controller.State.KillSwitchAvailable && !LegacyRunning())
+            {
+                if (!_killSwitch.Enable())
+                    settings.KillSwitch = false;
+            }
+            else
+            {
+                settings.KillSwitch = false;
+            }
+
+            // The tunnel LUID changes when Happ reconnects; without a periodic
+            // refresh the old permit stops matching and apps lose the network.
+            _killTimer = new global::System.Windows.Forms.Timer();
+            _killTimer.Interval = 5000;
+            _killTimer.Tick += delegate { OnKillSwitchTick(); };
+            _killTimer.Start();
+            if (settings.Proxy.IgnoreRu || settings.Proxy.Enabled)
+                RefreshGeo();
 
             if (LegacyOwnsSystemProxy())
             {
@@ -132,6 +163,7 @@ namespace IPTray
             _controller.State.ProxyEnabled = settings.Proxy.Enabled && _proxyBridge.Running;
             _controller.State.ProxyRunning = _proxyBridge.Running;
             _controller.State.ProxyError = _proxyBridge.LastError ?? "";
+            _controller.State.ProxyBlocked = _coordinator.ProxyBlocked;
             _controller.State.TimezoneOn = settings.Timezone.Enabled;
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
 
@@ -232,6 +264,17 @@ namespace IPTray
             if (!_controller.State.KillSwitchAvailable)
                 return;
 
+            // Two kill switches at once fight over the same traffic: refuse to
+            // enable while the old IP Tray is running.
+            if (!_killSwitch.IsOn && LegacyRunning())
+            {
+                _controller.State.KillSwitchError = "Закройте старую IP Tray";
+                Log.Error("Kill switch не включён: старая IP Tray запущена");
+                _panel.Update(_controller.State);
+                return;
+            }
+            _controller.State.KillSwitchError = "";
+
             bool on = _coordinator.ToggleKillSwitch();
             _controller.State.KillSwitchOn = on;
             _controller.State.ProxyEnabled = _settings.Proxy.Enabled && _proxyBridge.Running;
@@ -276,17 +319,30 @@ namespace IPTray
             OnProxySave(config, !_controller.State.ProxyEnabled);
         }
 
-        private void OnProxySave(ProxyConfig config, bool enabled)
+        private bool OnProxySave(ProxyConfig config, bool enabled)
         {
             config.Enabled = enabled;
             _controller.State.ProxyConfigured = config.IsConfigured();
             _controller.State.LocalPort = config.LocalPort;
             _controller.State.ProxyError = "";
 
+            // Persist the edited fields first: with the switch off this is the
+            // only thing "Сохранить" has to do, and it must never be discarded.
+            bool saved = _coordinator.SaveProxyConfig(config, false);
+            if (!saved)
+            {
+                _controller.State.ProxyError = "Укажите адрес и порт прокси";
+                if (_proxyForm != null)
+                    _proxyForm.ShowTestResult(false, _controller.State.ProxyError);
+                _panel.Update(_controller.State);
+                return false;
+            }
+
             if (enabled)
             {
                 if (LegacyOwnsSystemProxy())
                 {
+                    _coordinator.SaveProxyConfig(config, false);
                     _controller.State.ProxyEnabled = false;
                     _controller.State.ProxyRunning = false;
                     _controller.State.ProxyError = "Старая IP Tray управляет системным прокси. Закройте её.";
@@ -296,41 +352,49 @@ namespace IPTray
                         _proxyForm.SetEnabledState(false);
                     }
                     _panel.Update(_controller.State);
-                    return;
+                    return false;
                 }
 
-                if (!_coordinator.StartProxy(config))
+                if (!_coordinator.SaveProxyConfig(config, true))
                 {
                     _controller.State.ProxyEnabled = false;
                     _controller.State.ProxyRunning = false;
-                    _controller.State.ProxyError = !string.IsNullOrEmpty(_proxyBridge.LastError)
-                        ? _proxyBridge.LastError
-                        : "Не удалось включить прокси";
+                    _controller.State.ProxyBlocked = _coordinator.ProxyBlocked;
+                    _controller.State.ProxyError = _coordinator.ProxyBlocked
+                        ? "Нет туннеля Happ"
+                        : (!string.IsNullOrEmpty(_proxyBridge.LastError) ? _proxyBridge.LastError : "Не удалось включить прокси");
                     if (_proxyForm != null)
                     {
                         _proxyForm.ShowTestResult(false, _controller.State.ProxyError);
                         _proxyForm.SetEnabledState(false);
                     }
+                    _panel.Update(_controller.State);
+                    return false;
                 }
-                else
-                {
-                    _controller.State.ProxyEnabled = true;
-                    _controller.State.ProxyRunning = true;
-                    if (_proxyForm != null)
-                        _proxyForm.ShowTestResult(true, "Мост запущен на 127.0.0.1:" + _proxyBridge.Port);
-                }
+
+                _controller.State.ProxyEnabled = true;
+                _controller.State.ProxyRunning = true;
+                _controller.State.ProxyBlocked = false;
+                if (_proxyForm != null)
+                    _proxyForm.ShowTestResult(true, "Мост запущен на 127.0.0.1:" + _proxyBridge.Port);
             }
             else
             {
-                _coordinator.StopProxy();
                 _controller.State.ProxyEnabled = false;
                 _controller.State.ProxyRunning = false;
+                _controller.State.ProxyBlocked = false;
                 if (_proxyForm != null)
                     _proxyForm.ShowTestResult(true, "Мост выключен");
             }
 
+            if (config.IgnoreRu && _geo == null)
+                RefreshGeo();
             _controller.State.LocalPort = _settings.Proxy.LocalPort;
             _panel.Update(_controller.State);
+            // The exit IP changes when the bridge toggles: re-read it through
+            // the bridge right away instead of waiting for the 10-minute poll.
+            _controller.RefreshIpOnly();
+            return true;
         }
 
         private void OnProxyTest(ProxyConfig config)
@@ -366,6 +430,12 @@ namespace IPTray
 
         private void OnIpUpdated(IpInfo info)
         {
+            if (_panel.InvokeRequired)
+            {
+                try { _panel.BeginInvoke(new Action<IpInfo>(OnIpUpdated), info); }
+                catch { }
+                return;
+            }
             try
             {
                 _coordinator.OnIpUpdated(info);
@@ -415,6 +485,57 @@ namespace IPTray
             _panel.Render(_controller.State);
         }
 
+        private void OnKillSwitchTick()
+        {
+            if (!_killSwitch.IsOn)
+                return;
+            try { _killSwitch.Refresh(); }
+            catch (Exception ex) { Log.Error("Не удалось пересобрать фильтры kill switch", ex); }
+            if (_geo == null || DateTime.UtcNow - _geoFetchedAt > TimeSpan.FromHours(6))
+                RefreshGeo();
+        }
+
+        private void RefreshGeo()
+        {
+            Thread thread = new Thread(new ThreadStart(delegate
+            {
+                try
+                {
+                    GeoList geo = GeoList.Download(new HttpGeoDownloader(), 15000);
+                    if (geo.Size == 0)
+                        geo = GeoList.Load(AppPaths.Default.GeoPath);
+                    else
+                        geo.Save(AppPaths.Default.GeoPath);
+                    lock (_gate)
+                    {
+                        _geo = geo;
+                        _geoFetchedAt = DateTime.UtcNow;
+                    }
+                    _proxyBridge.SetGeoList(geo);
+                    Log.Error("Список RU-сетей загружен: " + geo.Size + " сетей");
+                }
+                catch (Exception ex)
+                {
+                    Log.Error("Не удалось загрузить список RU-сетей", ex);
+                }
+            }));
+            thread.IsBackground = true;
+            thread.Name = "iptray-geo";
+            thread.Start();
+        }
+
+        private static bool LegacyRunning()
+        {
+            try
+            {
+                return global::System.Diagnostics.Process.GetProcessesByName("IPTray").Length > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private bool LegacyOwnsSystemProxy()
         {
             try
@@ -435,7 +556,14 @@ namespace IPTray
 
         private void ExitApplication()
         {
+            if (_proxyForm != null && !_proxyForm.TryClose())
+                return;
             _coordinator.Shutdown();
+            if (_killTimer != null)
+            {
+                _killTimer.Dispose();
+                _killTimer = null;
+            }
             if (_proxyForm != null)
             {
                 _proxyForm.Close();

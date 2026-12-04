@@ -13,6 +13,7 @@ namespace IPTray
 
         public bool KillSwitchOn;
         public bool KillSwitchAvailable;
+        public string KillSwitchError = "";
 
         public bool ProxyConfigured;
         public bool ProxyEnabled;

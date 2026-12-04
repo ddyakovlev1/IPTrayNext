@@ -112,6 +112,15 @@ namespace IPTray.System
             try { current = _tz.Current(); }
             catch { return; }
 
+            if (_settings.Owned && current != _settings.Applied)
+            {
+                // The user changed the zone by hand: stop owning it instead of
+                // overwriting their choice on the next IP update.
+                Clear();
+                _save();
+                return;
+            }
+
             if (target == current)
                 return;
 

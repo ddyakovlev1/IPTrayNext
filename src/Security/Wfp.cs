@@ -347,7 +347,7 @@ namespace IPTray.Security
                 filter.weight.uint64 = weightPtr;
 
                 List<FWPM_FILTER_CONDITION0> conditions = new List<FWPM_FILTER_CONDITION0>();
-                if (spec.Condition == WfpConditionKind.LocalInterface)
+                if (spec.Luid != 0)
                 {
                     IntPtr luidPtr = Marshal.AllocHGlobal(8);
                     Marshal.WriteInt64(luidPtr, unchecked((long)spec.Luid));
@@ -359,7 +359,7 @@ namespace IPTray.Security
                     condition.conditionValue.uint64 = luidPtr;
                     conditions.Add(condition);
                 }
-                if (spec.Condition == WfpConditionKind.RemotePort)
+                if (spec.Port > 0)
                 {
                     FWPM_FILTER_CONDITION0 condition = new FWPM_FILTER_CONDITION0();
                     condition.fieldKey = ConditionRemotePort;
@@ -368,7 +368,7 @@ namespace IPTray.Security
                     condition.conditionValue.uint16 = spec.Port;
                     conditions.Add(condition);
                 }
-                if (spec.Condition == WfpConditionKind.AppId && !string.IsNullOrEmpty(spec.AppId))
+                if (!string.IsNullOrEmpty(spec.AppId))
                 {
                     IntPtr blob;
                     uint code = FwpmGetAppIdFromFileName0(spec.AppId, out blob);

@@ -558,6 +558,73 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Coordinator_SavesDisabledProxyFields()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls);
+            ProxyConfig config = ProxyConfig.Parse("user:pass@new.example.com:1080");
+            Assert.True(c.SaveProxyConfig(config, false));
+            Assert.Equal("new.example.com", c.Settings.Proxy.Host);
+            Assert.Equal(1080, c.Settings.Proxy.Port);
+            Assert.True(!c.Settings.Proxy.Enabled);
+        }
+
+        [Test]
+        public static void WfpPlan_DnsPermitHasAppIdAndPort()
+        {
+            IReadOnlyList<WfpFilterSpec> plan = WfpFilterPlan.Build(100, 1, new[] { @"C:\Happ\happd.exe" });
+            bool found = false;
+            for (int i = 0; i < plan.Count; i++)
+            {
+                WfpFilterSpec spec = plan[i];
+                if (spec.Port == 53 && !string.IsNullOrEmpty(spec.AppId) && spec.AppId.EndsWith("svchost.exe", StringComparison.OrdinalIgnoreCase))
+                    found = true;
+            }
+            Assert.True(found);
+        }
+
+        [Test]
+        public static void SystemProxy_PartialFailure_RestoresSnapshot()
+        {
+            FakeRegistryStore store = new FakeRegistryStore();
+            store.FailOnWriteNumber = 3;
+            SystemProxy sp = new SystemProxy(store);
+            Assert.True(!sp.Apply(18080));
+            Assert.Equal(0, store.Read("ProxyEnable"));
+        }
+
+        [Test]
+        public static void TimeZone_ManualChange_NotOverwritten()
+        {
+            FakeTzUtil tz = new FakeTzUtil("Russian Standard Time");
+            TimeZoneSettings s = new TimeZoneSettings { Enabled = true };
+            TimeZoneController c = new TimeZoneController(s, delegate { }, tz, delegate { return DateTime.UtcNow; });
+            c.Apply("America/Denver");
+            tz.CurrentId = "Tokyo Standard Time";
+            c.Apply("Europe/London");
+            Assert.Equal("Tokyo Standard Time", tz.CurrentId);
+        }
+
+        [Test]
+        public static void GeoList_Download_UsesUrlsAndParses()
+        {
+            FakeGeoDownloader downloader = new FakeGeoDownloader("5.8.0.0/16\n");
+            GeoList geo = GeoList.Download(downloader, 1000);
+            Assert.True(geo.Contains(IPAddress.Parse("5.8.1.1")));
+            Assert.True(downloader.Calls > 0);
+        }
+
+        [Test]
+        public static void Coordinator_NoTunnel_ReportsBlocked()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls, false, false, false);
+            c.ToggleKillSwitch();
+            c.OnNetworkChanged();
+            Assert.True(c.ProxyBlocked);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -694,7 +761,7 @@ namespace IPTray.Tests
 
     internal static class Fakes
     {
-        public static AppCoordinator Make(List<string> calls, bool failProxy = false, bool failKill = false)
+        public static AppCoordinator Make(List<string> calls, bool failProxy = false, bool failKill = false, bool hasTunnel = true)
         {
             AppSettings settings = new AppSettings();
             settings.Proxy.Host = "example.com";
@@ -708,7 +775,25 @@ namespace IPTray.Tests
                 new FakeSystemProxyService(calls),
                 new FakeTimeZoneService(calls),
                 new FakeAutostartService(calls),
-                delegate { return true; });
+                delegate { return hasTunnel; });
+        }
+    }
+
+    internal sealed class FakeGeoDownloader : IGeoDownloader
+    {
+        private readonly string _text;
+
+        public int Calls { get; private set; }
+
+        public FakeGeoDownloader(string text)
+        {
+            _text = text;
+        }
+
+        public string Get(string url, int timeoutMs)
+        {
+            Calls++;
+            return _text;
         }
     }
 
@@ -894,6 +979,9 @@ namespace IPTray.Tests
     internal sealed class FakeRegistryStore : IRegistryStore
     {
         private readonly Dictionary<string, object> _values = new Dictionary<string, object>();
+        private int _writes;
+
+        public int FailOnWriteNumber = 0;
 
         public FakeRegistryStore()
         {
@@ -910,6 +998,9 @@ namespace IPTray.Tests
 
         public void Write(string name, object value)
         {
+            _writes++;
+            if (FailOnWriteNumber > 0 && _writes == FailOnWriteNumber)
+                throw new InvalidOperationException("registry write failed");
             _values[name] = value;
         }
 

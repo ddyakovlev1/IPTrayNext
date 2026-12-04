@@ -15,6 +15,7 @@ namespace IPTray.UI
         private const int MarkColumn = 16;
         private const int TextLeft = 32;
         private const int RightPad = 12;
+        private readonly float _scale;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -30,6 +31,8 @@ namespace IPTray.UI
         public TrayMenuForm(IReadOnlyList<MenuItemModel> items)
         {
             _items = items;
+            using (Graphics g = CreateGraphics())
+                _scale = g.DpiX / 96f;
             _font = Theme.Font(9.5f, FontStyle.Regular);
 
             FormBorderStyle = FormBorderStyle.None;
@@ -70,18 +73,25 @@ namespace IPTray.UI
             }
         }
 
+        private int S(int px)
+        {
+            return Theme.S(px, _scale);
+        }
+
         private void LayoutItems()
         {
-            int width = 220;
-            int height = Pad * 2;
+            int width = S(220);
+            int height = S(Pad * 2);
+            int textLeft = S(TextLeft);
+            int rightPad = S(RightPad);
             foreach (MenuItemModel item in _items)
             {
-                int h = item.Separator ? SeparatorHeight : ItemHeight;
-                Rectangle rect = new Rectangle(Pad, height, 0, h);
+                int h = item.Separator ? S(SeparatorHeight) : S(ItemHeight);
+                Rectangle rect = new Rectangle(S(Pad), height, 0, h);
                 if (!item.Separator)
                 {
                     int textWidth = TextRenderer.MeasureText(item.Text ?? "", _font).Width;
-                    width = Math.Max(width, TextLeft + textWidth + RightPad);
+                    width = Math.Max(width, textLeft + textWidth + rightPad);
                 }
                 _bounds.Add(rect);
                 height += h;
@@ -91,7 +101,7 @@ namespace IPTray.UI
             for (int i = 0; i < _bounds.Count; i++)
             {
                 Rectangle r = _bounds[i];
-                _bounds[i] = new Rectangle(r.X, r.Y, width - Pad * 2, r.Height);
+                _bounds[i] = new Rectangle(r.X, r.Y, width - S(Pad * 2), r.Height);
             }
         }
 
@@ -137,7 +147,7 @@ namespace IPTray.UI
                 if (item.Separator)
                 {
                     using (Pen line = new Pen(Tokens.Line))
-                        g.DrawLine(line, Pad + 6, r.Y + r.Height / 2, Width - Pad - 6, r.Y + r.Height / 2);
+                        g.DrawLine(line, S(Pad + 6), r.Y + r.Height / 2, Width - S(Pad + 6), r.Y + r.Height / 2);
                     continue;
                 }
 
@@ -149,11 +159,11 @@ namespace IPTray.UI
                 }
 
                 if (item.Checked)
-                    Lucide.Draw(g, new RectangleF(r.X + 8, r.Y + 7, MarkColumn, MarkColumn), Tokens.Accent, LucideIcon.Check);
+                    Lucide.Draw(g, new RectangleF(r.X + S(8), r.Y + S(7), S(MarkColumn), S(MarkColumn)), Tokens.Accent, LucideIcon.Check);
 
                 Color ink = item.Enabled ? Tokens.Ink : Tokens.Ink3;
                 TextRenderer.DrawText(g, item.Text ?? "", _font,
-                    new Rectangle(r.X + TextLeft, r.Y, r.Width - TextLeft, r.Height), ink,
+                    new Rectangle(r.X + S(TextLeft), r.Y, r.Width - S(TextLeft), r.Height), ink,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
                     TextFormatFlags.NoPrefix);

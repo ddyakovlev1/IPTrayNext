@@ -53,9 +53,10 @@ namespace IPTray.UI
         private readonly Timer _timer = new Timer();
         private bool _updating;
         private bool _dragging;
+        private bool _closing;
         private Point _dragOffset;
 
-        public event Action<ProxyConfig, bool> SaveRequested;
+        public event Func<ProxyConfig, bool, bool> SaveRequested;
         public event Action<ProxyConfig> TestRequested;
         public event Action<bool> TimezoneChanged;
         public event Action ClosedEvent;
@@ -79,6 +80,13 @@ namespace IPTray.UI
             Font = Theme.Font(9.5f, FontStyle.Regular);
             ClientSize = new Size(S(480), S(756));
             Text = "IP Tray — Прокси";
+            // 150–200% DPI makes the fixed height taller than a 1080p screen;
+            // cap to the work area and let the form scroll instead of hiding
+            // the footer.
+            AutoScroll = true;
+            int maxHeight = Screen.FromPoint(Cursor.Position).WorkingArea.Height - S(24);
+            if (ClientSize.Height > maxHeight)
+                ClientSize = new Size(ClientSize.Width, maxHeight);
 
             _headerTitle = AddLabel(this, "Прокси", S(16), S(14), S(220), S(26),
                 Theme.Font(15f, FontStyle.Bold), Tokens.Ink);
@@ -332,11 +340,16 @@ namespace IPTray.UI
             }
             if (_model.TryBuild(out config, out error))
             {
-                Action<ProxyConfig, bool> handler = SaveRequested;
-                if (handler != null)
-                    handler(config, _master.IsOn);
-                _model.MarkSaved();
-                UpdateSaveState();
+                Func<ProxyConfig, bool, bool> handler = SaveRequested;
+                if (handler == null || handler(config, _master.IsOn))
+                {
+                    _model.MarkSaved();
+                    UpdateSaveState();
+                }
+                else
+                {
+                    ShowError(_model.Errors.Length > 0 ? _model.Errors[0] : "Не удалось включить прокси");
+                }
             }
         }
 
@@ -350,11 +363,12 @@ namespace IPTray.UI
             string error;
             if (_model.TryBuild(out config, out error))
             {
-                Action<ProxyConfig, bool> handler = SaveRequested;
-                if (handler != null)
-                    handler(config, _model.Enabled);
-                _model.MarkSaved();
-                UpdateSaveState();
+                Func<ProxyConfig, bool, bool> handler = SaveRequested;
+                if (handler == null || handler(config, _model.Enabled))
+                {
+                    _model.MarkSaved();
+                    UpdateSaveState();
+                }
             }
             else
             {
@@ -386,9 +400,12 @@ namespace IPTray.UI
                 ShowError(error);
                 return;
             }
-            Action<ProxyConfig, bool> handler = SaveRequested;
-            if (handler != null)
-                handler(config, _model.Enabled);
+            Func<ProxyConfig, bool, bool> handler = SaveRequested;
+            if (handler != null && !handler(config, _model.Enabled))
+            {
+                ShowError("Не удалось сохранить настройки");
+                return;
+            }
             _model.MarkSaved();
             UpdateSaveState();
             _testStatus.Text = "Сохранено";
@@ -492,12 +509,21 @@ namespace IPTray.UI
 
         private void CloseRequested()
         {
+            TryClose();
+        }
+
+        // Route every close (Esc, x, Alt+F4, exit from tray) through the dirty
+        // check so edited fields are never lost silently.
+        public bool TryClose()
+        {
+            if (_closing)
+                return true;
             SyncModel();
             if (_model.Dirty)
             {
                 ConfirmResult result = ConfirmDialog.Ask(this, "Сохранить изменения?", "Поля прокси изменены.");
                 if (result == ConfirmResult.Cancel)
-                    return;
+                    return false;
                 if (result == ConfirmResult.Save)
                 {
                     ProxyConfig config;
@@ -505,14 +531,27 @@ namespace IPTray.UI
                     if (!_model.TryBuild(out config, out error))
                     {
                         ShowError(error);
-                        return;
+                        return false;
                     }
-                    Action<ProxyConfig, bool> handler = SaveRequested;
-                    if (handler != null)
-                        handler(config, _model.Enabled);
+                    Func<ProxyConfig, bool, bool> handler = SaveRequested;
+                    if (handler != null && !handler(config, _model.Enabled))
+                    {
+                        ShowError("Не удалось сохранить настройки");
+                        return false;
+                    }
+                    _model.MarkSaved();
                 }
             }
+            _closing = true;
             Close();
+            return true;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (!_closing && !TryClose())
+                e.Cancel = true;
+            base.OnFormClosing(e);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

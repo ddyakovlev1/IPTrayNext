@@ -17,14 +17,23 @@ namespace IPTray.UI
     {
         private ConfirmResult _result = ConfirmResult.Cancel;
 
+        private float _scale = 1f;
+
+        private int S(int px)
+        {
+            return Theme.S(px, _scale);
+        }
+
         private ConfirmDialog(string title, string message)
         {
+            using (Graphics g = CreateGraphics())
+                _scale = g.DpiX / 96f;
             Text = title;
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
             BackColor = Tokens.Surface;
-            ClientSize = new Size(380, 190);
+            ClientSize = new Size(S(380), S(190));
             DoubleBuffered = true;
             KeyPreview = true;
 
@@ -34,7 +43,7 @@ namespace IPTray.UI
             heading.ForeColor = Tokens.Ink;
             heading.BackColor = Tokens.Surface;
             heading.AutoSize = false;
-            heading.SetBounds(20, 20, 340, 26);
+            heading.SetBounds(S(20), S(20), S(340), S(26));
             Controls.Add(heading);
 
             Label text = new Label();
@@ -43,25 +52,25 @@ namespace IPTray.UI
             text.ForeColor = Tokens.Ink2;
             text.BackColor = Tokens.Surface;
             text.AutoSize = false;
-            text.SetBounds(20, 54, 340, 54);
+            text.SetBounds(S(20), S(54), S(340), S(54));
             Controls.Add(text);
 
             ApricotButton cancel = new ApricotButton();
             cancel.Text = "Отмена";
-            cancel.SetBounds(24, 132, 100, 34);
+            cancel.SetBounds(S(24), S(132), S(100), S(34));
             cancel.Click += delegate { _result = ConfirmResult.Cancel; Close(); };
             Controls.Add(cancel);
 
             ApricotButton discard = new ApricotButton();
             discard.Text = "Не сохранять";
-            discard.SetBounds(134, 132, 110, 34);
+            discard.SetBounds(S(134), S(132), S(110), S(34));
             discard.Click += delegate { _result = ConfirmResult.Discard; Close(); };
             Controls.Add(discard);
 
             ApricotButton save = new ApricotButton();
             save.Text = "Сохранить";
             save.Primary = true;
-            save.SetBounds(254, 132, 100, 34);
+            save.SetBounds(S(254), S(132), S(100), S(34));
             save.Click += delegate { _result = ConfirmResult.Save; Close(); };
             Controls.Add(save);
 

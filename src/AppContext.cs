@@ -21,6 +21,7 @@ namespace IPTray
         private readonly KillSwitch _killSwitch;
         private readonly ProxyBridge _proxyBridge;
         private readonly TimeZoneController _timezone;
+        private readonly Autostart _autostart;
         private ProxyForm _proxyForm;
         private TrayMenuForm _menu;
         private DateTime _lastPanelHide = DateTime.MinValue;
@@ -81,6 +82,16 @@ namespace IPTray
             _controller.State.TimezoneOn = settings.Timezone.Enabled;
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _controller.IpUpdated += OnIpUpdated;
+
+            _autostart = new Autostart(new ProcessRunner(), "IPTrayNext", Application.ExecutablePath);
+            _controller.State.AutostartAvailable = Admin.IsElevated();
+            try { _controller.State.AutostartOn = _autostart.IsEnabled(); }
+            catch { _controller.State.AutostartOn = false; }
+            if (_controller.State.AutostartAvailable)
+            {
+                try { _autostart.RefreshPath(); }
+                catch { }
+            }
 
             _killSwitch = new KillSwitch(
                 new WfpEngine(),
@@ -165,6 +176,9 @@ namespace IPTray
                     break;
                 case MenuAction.ToggleTimezone:
                     ToggleTimezone();
+                    break;
+                case MenuAction.ToggleAutostart:
+                    ToggleAutostart();
                     break;
                 case MenuAction.OpenProxy:
                     OpenProxyWindow();
@@ -326,6 +340,19 @@ namespace IPTray
             }
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _panel.Render(_controller.State);
+        }
+
+        private void ToggleAutostart()
+        {
+            if (!_controller.State.AutostartAvailable)
+                return;
+            bool enabled = _autostart.IsEnabled();
+            if (enabled)
+                _autostart.Disable();
+            else
+                _autostart.Enable();
+            _controller.State.AutostartOn = _autostart.IsEnabled();
+            _panel.Update(_controller.State);
         }
 
         private void ToggleTimezone()

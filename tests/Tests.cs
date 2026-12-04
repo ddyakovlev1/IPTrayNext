@@ -472,6 +472,26 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Autostart_CreateArgs()
+        {
+            string args = Autostart.BuildCreateArgs("IPTrayNext", @"C:\Apps\IPTrayNext.exe");
+            Assert.True(args.Contains("/TN IPTrayNext"));
+            Assert.True(args.Contains("/SC ONLOGON"));
+            Assert.True(args.Contains("/RL HIGHEST"));
+            Assert.True(args.Contains("--autostart"));
+            Assert.True(args.Contains(@"C:\Apps\IPTrayNext.exe"));
+        }
+
+        [Test]
+        public static void Autostart_EnableFailure()
+        {
+            FakeRunner runner = new FakeRunner(1, "denied");
+            Autostart a = new Autostart(runner, "IPTrayNext", @"C:\Apps\IPTrayNext.exe");
+            Assert.True(!a.Enable());
+            Assert.True(!a.IsEnabled());
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -603,6 +623,26 @@ namespace IPTray.Tests
             byte[] buffer = new byte[4096];
             int read = stream.Read(buffer, 0, buffer.Length);
             return Encoding.ASCII.GetString(buffer, 0, read);
+        }
+    }
+
+    internal sealed class FakeRunner : IProcessRunner
+    {
+        private readonly int _code;
+        private readonly string _output;
+
+        public FakeRunner(int code, string output)
+        {
+            _code = code;
+            _output = output;
+        }
+
+        public ProcessResult Run(string file, string arguments)
+        {
+            ProcessResult result = new ProcessResult();
+            result.Code = _code;
+            result.Output = _output;
+            return result;
         }
     }
 

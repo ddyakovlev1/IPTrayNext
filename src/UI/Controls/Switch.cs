@@ -94,6 +94,19 @@ namespace IPTray.UI.Controls
             Invalidate();
         }
 
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Theme.NoteMouse();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+            base.OnEnabledChanged(e);
+        }
+
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
@@ -111,6 +124,8 @@ namespace IPTray.UI.Controls
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            Theme.NoteKeyboard();
+            Invalidate();
             if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
             {
                 e.Handled = true;
@@ -136,29 +151,36 @@ namespace IPTray.UI.Controls
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
 
+            float k = DeviceDpi / 96f;
             float w = Width;
             float h = Height;
             float radius = h / 2f;
+            Color parent = Parent != null ? Parent.BackColor : Tokens.Bg;
             Color track = Blend(Tokens.TrackOff, Tokens.Accent, _colorT);
+            if (!Enabled)
+                track = Theme.Disabled(track, parent);
+
             using (GraphicsPath path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, w - 1f, h - 1f), radius))
             using (SolidBrush brush = new SolidBrush(track))
             {
                 g.FillPath(brush, path);
             }
 
-            float inset = 2f;
+            float inset = 2f * k;
             float knob = h - inset * 2f;
             float x = inset + (w - inset * 2f - knob) * _knobT;
-            using (SolidBrush shadow = new SolidBrush(Color.FromArgb(55, 0, 0, 0)))
-                g.FillEllipse(shadow, x, inset + 1f, knob, knob);
-            using (SolidBrush knobBrush = new SolidBrush(Tokens.Knob))
+            Color knobColor = Enabled ? Tokens.Knob : Theme.Disabled(Tokens.Knob, parent);
+            using (SolidBrush shadow = new SolidBrush(Color.FromArgb(Enabled ? 105 : 55, 0, 0, 0)))
+                g.FillEllipse(shadow, x, inset + 2f * k, knob, knob);
+            using (SolidBrush knobBrush = new SolidBrush(knobColor))
                 g.FillEllipse(knobBrush, x, inset, knob, knob);
+            using (Pen ringPen = new Pen(Color.FromArgb(Enabled ? 26 : 14, 0, 0, 0), 1f))
+                g.DrawEllipse(ringPen, x, inset, knob, knob);
 
-            if (Focused)
+            if (Focused && Enabled)
             {
-                using (Pen pen = new Pen(Tokens.FocusRing, 1.5f))
-                using (GraphicsPath ring = Theme.RoundRect(new RectangleF(0, 0, w - 1, h - 1), radius))
-                    g.DrawPath(pen, ring);
+                using (GraphicsPath ring = Theme.RoundRect(new RectangleF(1.5f * k, 1.5f * k, w - 3f * k, h - 3f * k), radius))
+                    Theme.DrawFocusRing(g, ring, 2.5f * k);
             }
         }
 

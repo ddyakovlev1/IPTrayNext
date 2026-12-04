@@ -97,6 +97,11 @@ namespace IPTray.Net
 
         public static Icon LoadIcon(string path, int size)
         {
+            return LoadIcon(path, size, null);
+        }
+
+        public static Icon LoadIcon(string path, int size, Color? border)
+        {
             if (string.IsNullOrEmpty(path) || !File.Exists(path) || size <= 0)
                 return null;
 
@@ -117,6 +122,11 @@ namespace IPTray.Net
                         int x = (size - width) / 2;
                         int y = (size - height) / 2;
                         g.DrawImage(source, x, y, width, height);
+                        if (border.HasValue)
+                        {
+                            using (Pen pen = new Pen(border.Value, 1f))
+                                g.DrawRectangle(pen, x, y, width - 1, height - 1);
+                        }
                     }
 
                     IntPtr handle = bitmap.GetHicon();

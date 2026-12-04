@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
@@ -7,11 +8,37 @@ namespace IPTray.UI.Controls
 {
     public class ApricotButton : Control
     {
-        private bool _hover;
-        private bool _down;
+        private readonly AnimatedFloat _hover;
+        private readonly AnimatedFloat _press;
+        private readonly Timer _spinTimer = new Timer();
+        private readonly Stopwatch _spinClock = Stopwatch.StartNew();
+        private bool _spinning;
 
         public bool Primary { get; set; }
+        public bool Plain { get; set; }
         public LucideIcon? Icon { get; set; }
+        public ContentAlignment TextAlign { get; set; }
+
+        public bool Spinning
+        {
+            get { return _spinning; }
+            set
+            {
+                if (_spinning == value)
+                    return;
+                _spinning = value;
+                if (value)
+                {
+                    _spinClock.Restart();
+                    _spinTimer.Start();
+                }
+                else
+                {
+                    _spinTimer.Stop();
+                }
+                Invalidate();
+            }
+        }
 
         public ApricotButton()
         {
@@ -21,21 +48,54 @@ namespace IPTray.UI.Controls
             Height = 34;
             TabStop = true;
             Cursor = Cursors.Hand;
-            Font = Theme.Font(9.5f, FontStyle.Regular);
+            Font = Theme.Px(15f, FontWeight.Medium);
             BackColor = Tokens.Bg;
             ForeColor = Tokens.Ink;
+            TextAlign = ContentAlignment.MiddleCenter;
+            _hover = new AnimatedFloat(this, 0f);
+            _press = new AnimatedFloat(this, 0f);
+            _spinTimer.Interval = 16;
+            _spinTimer.Tick += delegate { Invalidate(); };
         }
 
-        protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-        protected override void OnMouseLeave(EventArgs e) { _hover = false; _down = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { _down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            _hover.To(1f, Tokens.DurationHover);
+            base.OnMouseEnter(e);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            _hover.To(0f, Tokens.DurationHover);
+            _press.To(0f, Tokens.DurationHover);
+            base.OnMouseLeave(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Theme.NoteMouse();
+            _press.To(1f, Tokens.DurationHover);
+            base.OnMouseDown(e);
+        }
+
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            _down = false;
-            Invalidate();
+            _press.To(0f, Tokens.DurationHover);
             base.OnMouseUp(e);
             if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location))
                 OnClick(EventArgs.Empty);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            if (!Enabled)
+            {
+                _hover.Set(0f);
+                _press.Set(0f);
+            }
+            Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+            base.OnEnabledChanged(e);
         }
 
         protected override bool IsInputKey(Keys keyData)
@@ -48,6 +108,8 @@ namespace IPTray.UI.Controls
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            Theme.NoteKeyboard();
+            Invalidate();
             if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
             {
                 e.Handled = true;
@@ -62,45 +124,123 @@ namespace IPTray.UI.Controls
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
+            Color parent = Parent != null ? Parent.BackColor : Tokens.Bg;
+            g.Clear(parent);
 
-            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-            if (_down)
-                r.Inflate(-1.0f, -1.0f);
-
-            Color fill = Primary
-                ? (_hover ? Tokens.AccentFillHover : Tokens.AccentFill)
-                : (_hover ? Tokens.Surface3 : Tokens.Surface2);
-            Color ink = Primary ? Tokens.OnAccent : Tokens.Ink;
-
-            using (GraphicsPath path = Theme.RoundRect(r, Tokens.RadiusMd))
-            using (SolidBrush brush = new SolidBrush(fill))
-                g.FillPath(brush, path);
-
-            if (Focused)
+            if (_press.Value > 0.001f)
             {
-                using (Pen pen = new Pen(Tokens.FocusRing, 1.5f))
-                using (GraphicsPath ring = Theme.RoundRect(r, Tokens.RadiusMd))
-                    g.DrawPath(pen, ring);
+                float scale = 1f - 0.03f * _press.Value;
+                g.TranslateTransform(Width / 2f, Height / 2f);
+                g.ScaleTransform(scale, scale);
+                g.TranslateTransform(-Width / 2f, -Height / 2f);
             }
 
-            float iconW = Icon.HasValue ? 16f : 0f;
-            float gap = Icon.HasValue ? Tokens.Space2 : 0f;
+            float k = DeviceDpi / 96f;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
+            float radius = (Plain ? Tokens.RadiusSm : Tokens.RadiusMd) * k;
+            Color fill;
+            Color ink;
+
+            if (Plain)
+            {
+                fill = Theme.Mix(parent, Tokens.AccentSoft, _hover.Value);
+                ink = Enabled ? Tokens.AccentText : Theme.Disabled(Tokens.AccentText, parent);
+                if (_hover.Value > 0.001f)
+                {
+                    using (GraphicsPath path = Theme.RoundRect(r, radius))
+                    using (SolidBrush brush = new SolidBrush(fill))
+                        g.FillPath(brush, path);
+                }
+            }
+            else
+            {
+                Color normal = Primary ? Tokens.AccentFill : Tokens.Surface2;
+                Color hover = Primary ? Tokens.AccentFillHover : Tokens.Surface3;
+                fill = Theme.Mix(normal, hover, _hover.Value);
+                ink = Primary ? Tokens.OnAccent : Tokens.Ink;
+                if (!Enabled)
+                {
+                    fill = Theme.Disabled(fill, parent);
+                    ink = Theme.Disabled(ink, parent);
+                }
+
+                using (GraphicsPath path = Theme.RoundRect(r, radius))
+                using (SolidBrush brush = new SolidBrush(fill))
+                    g.FillPath(brush, path);
+
+                using (GraphicsPath path = Theme.RoundRect(r, radius))
+                    Theme.DrawHairline(g, path, 24);
+            }
+
+            if (Focused && Enabled)
+            {
+                using (GraphicsPath ring = Theme.RoundRect(new RectangleF(1.5f * k, 1.5f * k, Width - 3f * k, Height - 3f * k), radius))
+                    Theme.DrawFocusRing(g, ring, 2.5f * k);
+            }
+
+            float iconSize = 16f * k;
+            float iconW = Icon.HasValue ? iconSize : 0f;
+            float gap = Icon.HasValue ? Tokens.Space2 * k : 0f;
             TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
                                     TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
             Size textSize = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, flags);
             float total = iconW + gap + textSize.Width;
-            float start = r.X + (r.Width - total) / 2f;
+            float pad = (Plain ? Tokens.Space2 : Tokens.Space4) * k;
+            float start;
+            switch (TextAlign)
+            {
+                case ContentAlignment.MiddleLeft:
+                case ContentAlignment.TopLeft:
+                case ContentAlignment.BottomLeft:
+                    start = r.X + pad;
+                    break;
+                case ContentAlignment.MiddleRight:
+                case ContentAlignment.TopRight:
+                case ContentAlignment.BottomRight:
+                    start = r.Right - pad - total;
+                    break;
+                default:
+                    start = r.X + (r.Width - total) / 2f;
+                    break;
+            }
 
             if (Icon.HasValue)
             {
-                RectangleF iconRect = new RectangleF(start, r.Y + (r.Height - 16f) / 2f, 16f, 16f);
-                Lucide.Draw(g, iconRect, ink, Icon.Value);
+                RectangleF iconRect = new RectangleF(start, r.Y + (r.Height - iconSize) / 2f, iconSize, iconSize);
+                if (_spinning)
+                {
+                    GraphicsState state = g.Save();
+                    float cx = iconRect.X + iconRect.Width / 2f;
+                    float cy = iconRect.Y + iconRect.Height / 2f;
+                    double cycle = (_spinClock.Elapsed.TotalMilliseconds % Tokens.DurationSpin) / Tokens.DurationSpin;
+                    float angle = (float)(Motion.EaseInOut(cycle) * 360.0);
+                    g.TranslateTransform(cx, cy);
+                    g.RotateTransform(angle);
+                    g.TranslateTransform(-cx, -cy);
+                    Lucide.Draw(g, iconRect, ink, Icon.Value, 1.75f);
+                    g.Restore(state);
+                }
+                else
+                {
+                    Lucide.Draw(g, iconRect, ink, Icon.Value, 1.75f);
+                }
                 start += iconW + gap;
             }
 
             Rectangle textRect = new Rectangle((int)start, (int)r.Y, textSize.Width + 2, (int)r.Height);
             TextRenderer.DrawText(g, Text ?? "", Font, textRect, ink, flags);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _hover.Dispose();
+                _press.Dispose();
+                _spinTimer.Stop();
+                _spinTimer.Dispose();
+            }
+            base.Dispose(disposing);
         }
     }
 }

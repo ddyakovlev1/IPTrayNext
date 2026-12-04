@@ -239,14 +239,14 @@ namespace IPTray
         {
             if (error != null || info == null)
             {
-                _tray.SetIcon(Theme.GlobeIcon(32));
+                _tray.SetIcon(Theme.AppIcon());
                 _tray.SetTooltip("IP Tray Next");
                 return;
             }
 
-            Icon icon = FlagCache.LoadIcon(flag, 32);
+            Icon icon = FlagCache.LoadIcon(flag, 32, Tokens.Line);
             if (icon == null)
-                icon = Theme.GlobeIcon(32);
+                icon = Theme.AppIcon();
             _tray.SetIcon(icon);
             _tray.SetTooltip("IP Tray Next · " + info.Ip);
         }

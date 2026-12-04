@@ -13,6 +13,9 @@ namespace IPTray.UI
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hwnd, string app, string idList);
+
         private readonly float _scale;
         private readonly ProxyFormModel _model;
         private readonly Func<ProxyStatus> _statusProvider;
@@ -28,7 +31,7 @@ namespace IPTray.UI
         private readonly TextField _port;
         private readonly TextField _login;
         private readonly TextField _password;
-        private readonly Label _passwordToggle;
+        private readonly ApricotButton _passwordToggle;
         private readonly Label _routingCaption;
         private readonly Card _routingCard;
         private readonly Label _ignoreTitle;
@@ -46,14 +49,15 @@ namespace IPTray.UI
         private readonly TextField _localPort;
         private readonly Label _localHint;
         private readonly ApricotButton _test;
-        private readonly Label _testStatus;
-        private readonly Label _status;
+        private readonly StatusLine _testStatus;
+        private readonly StatusLine _status;
         private readonly ApricotButton _save;
         private readonly ApricotButton _closeButton;
         private readonly Timer _timer = new Timer();
         private bool _updating;
         private bool _dragging;
         private bool _closing;
+        private bool _showErrors;
         private Point _dragOffset;
 
         public event Func<ProxyConfig, bool, bool> SaveRequested;
@@ -77,8 +81,8 @@ namespace IPTray.UI
             ForeColor = Tokens.Ink;
             DoubleBuffered = true;
             KeyPreview = true;
-            Font = Theme.Font(9.5f, FontStyle.Regular);
-            ClientSize = new Size(S(480), S(756));
+            Font = Theme.Px(15f, FontWeight.Regular);
+            ClientSize = new Size(S(480), S(860));
             Text = "IP Tray — Прокси";
             // 150–200% DPI makes the fixed height taller than a 1080p screen;
             // cap to the work area and let the form scroll instead of hiding
@@ -89,9 +93,9 @@ namespace IPTray.UI
                 ClientSize = new Size(ClientSize.Width, maxHeight);
 
             _headerTitle = AddLabel(this, "Прокси", S(16), S(14), S(220), S(26),
-                Theme.Font(15f, FontStyle.Bold), Tokens.Ink);
+                Theme.Px(20f, FontWeight.Semibold), Tokens.Ink);
             _headerSub = AddLabel(this, "Приложения ходят через прокси даже при kill switch",
-                S(16), S(40), S(350), S(18), Theme.Font(9.2f, FontStyle.Regular), Tokens.Ink2);
+                S(16), S(42), S(350), S(20), Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
             _master = new Switch();
             _master.SetBounds(S(374), S(16), S(44), S(26));
@@ -101,25 +105,26 @@ namespace IPTray.UI
 
             _close = new IconButton();
             _close.Icon = LucideIcon.X;
+            _close.ToolTip = "Закрыть";
             _close.SetBounds(S(428), S(14), S(36), S(36));
             _close.Click += delegate { CloseRequested(); };
             Controls.Add(_close);
 
-            _serverCaption = AddLabel(this, "СЕРВЕР", S(16), S(72), S(200), S(14),
-                Theme.Font(8.5f, FontStyle.Bold), Tokens.Ink2);
+            _serverCaption = AddLabel(this, "СЕРВЕР", S(16), S(74), S(200), S(16),
+                Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
             _serverCard = new Card();
-            _serverCard.SetBounds(S(16), S(88), S(448), S(272));
+            _serverCard.SetBounds(S(16), S(98), S(448), S(296));
             Controls.Add(_serverCard);
 
             _type = new SegmentedControl();
             _type.Options = new string[] { "SOCKS5", "HTTP" };
             _type.SelectedIndex = config.Type == "http" ? 1 : 0;
-            _type.SetBounds(S(16), S(12), S(160), S(30));
+            _type.SetBounds(S(16), S(12), S(160), S(32));
             _serverCard.Controls.Add(_type);
 
             _paste = new ApricotButton();
             _paste.Text = "Вставить из буфера";
-            _paste.SetBounds(S(240), S(10), S(192), S(34));
+            _paste.SetBounds(S(240), S(11), S(192), S(34));
             _paste.Click += delegate { PasteFromClipboard(); };
             _serverCard.Controls.Add(_paste);
 
@@ -127,7 +132,7 @@ namespace IPTray.UI
             _host.LabelText = "Адрес";
             _host.Placeholder = "proxy.example.com";
             _host.Value = config.Host;
-            _host.SetBounds(S(16), S(50), S(416), S(66));
+            _host.SetBounds(S(16), S(50), S(416), S(72));
             _host.ValueChanged += delegate { SyncModel(); UpdateSaveState(); };
             _serverCard.Controls.Add(_host);
 
@@ -135,14 +140,14 @@ namespace IPTray.UI
             _port.LabelText = "Порт";
             _port.Placeholder = "1080";
             _port.Value = config.Port > 0 ? config.Port.ToString() : "";
-            _port.SetBounds(S(16), S(120), S(120), S(66));
+            _port.SetBounds(S(16), S(130), S(120), S(72));
             _port.ValueChanged += delegate { SyncModel(); UpdateSaveState(); };
             _serverCard.Controls.Add(_port);
 
             _login = new TextField();
             _login.LabelText = "Логин";
             _login.Value = config.Username;
-            _login.SetBounds(S(148), S(120), S(284), S(66));
+            _login.SetBounds(S(148), S(130), S(284), S(72));
             _login.ValueChanged += delegate { SyncModel(); UpdateSaveState(); };
             _serverCard.Controls.Add(_login);
 
@@ -150,95 +155,101 @@ namespace IPTray.UI
             _password.LabelText = "Пароль";
             _password.Password = true;
             _password.Value = config.Password;
-            _password.SetBounds(S(16), S(190), S(348), S(66));
+            _password.SetBounds(S(16), S(210), S(348), S(72));
             _password.ValueChanged += delegate { SyncModel(); UpdateSaveState(); };
             _serverCard.Controls.Add(_password);
 
-            _passwordToggle = AddLabel(_serverCard, "Показать", S(372), S(192), S(76), S(20),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.AccentText);
-            _passwordToggle.Cursor = Cursors.Hand;
+            _passwordToggle = new ApricotButton();
+            _passwordToggle.Plain = true;
+            _passwordToggle.TextAlign = ContentAlignment.MiddleCenter;
+            _passwordToggle.Font = Theme.Px(13f, FontWeight.Medium);
+            _passwordToggle.Text = "Показать";
+            _passwordToggle.SetBounds(S(372), S(230), S(76), S(34));
             _passwordToggle.Click += delegate { TogglePassword(); };
+            _serverCard.Controls.Add(_passwordToggle);
 
-            _routingCaption = AddLabel(this, "МАРШРУТИЗАЦИЯ", S(16), S(376), S(240), S(14),
-                Theme.Font(8.5f, FontStyle.Bold), Tokens.Ink2);
+            _routingCaption = AddLabel(this, "МАРШРУТИЗАЦИЯ", S(16), S(418), S(240), S(16),
+                Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
             _routingCard = new Card();
-            _routingCard.SetBounds(S(16), S(392), S(448), S(124));
+            _routingCard.SetBounds(S(16), S(442), S(448), S(134));
             Controls.Add(_routingCard);
 
-            _ignoreTitle = AddLabel(_routingCard, "Игнорировать российские IP", S(16), S(12), S(300), S(18),
-                Theme.Font(10.5f, FontStyle.Regular), Tokens.Ink);
+            _ignoreTitle = AddLabel(_routingCard, "Игнорировать российские IP", S(16), S(12), S(300), S(20),
+                Theme.Px(15f, FontWeight.Semibold), Tokens.Ink);
             _ignoreSwitch = new Switch();
-            _ignoreSwitch.SetBounds(S(400), S(10), S(44), S(26));
+            _ignoreSwitch.SetBounds(S(388), S(10), S(44), S(26));
             _ignoreSwitch.SetOn(config.IgnoreRu, false);
             _ignoreSwitch.Toggled += delegate { RoutingToggled(); };
             _routingCard.Controls.Add(_ignoreSwitch);
             _ignoreSub = AddLabel(_routingCard, "Российские сайты идут через VPN, остальные — через прокси.",
-                S(16), S(30), S(380), S(14), Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2);
-            _geoNote = AddLabel(_routingCard, "Список RU-сетей не загружен", S(16), S(46), S(380), S(14),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2);
+                S(16), S(32), S(416), S(18), Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
+            _geoNote = AddLabel(_routingCard, "Список RU-сетей не загружен", S(16), S(52), S(416), S(18),
+                Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
             _divider = new Panel();
             _divider.BackColor = Tokens.Line;
-            _divider.SetBounds(S(16), S(62), S(416), 1);
+            _divider.SetBounds(S(16), S(76), S(416), 1);
             _routingCard.Controls.Add(_divider);
 
-            _timezoneTitle = AddLabel(_routingCard, "Часовой пояс по IP", S(16), S(72), S(300), S(18),
-                Theme.Font(10.5f, FontStyle.Regular), Tokens.Ink);
+            _timezoneTitle = AddLabel(_routingCard, "Часовой пояс по IP", S(16), S(84), S(300), S(20),
+                Theme.Px(15f, FontWeight.Semibold), Tokens.Ink);
             _timezoneSwitch = new Switch();
-            _timezoneSwitch.SetBounds(S(400), S(70), S(44), S(26));
+            _timezoneSwitch.SetBounds(S(388), S(82), S(44), S(26));
             _timezoneSwitch.SetOn(timezoneEnabled, false);
             _timezoneSwitch.Toggled += delegate { TimezoneToggled(); };
             _routingCard.Controls.Add(_timezoneSwitch);
             _timezoneSub = AddLabel(_routingCard, "Системный пояс следует за выходным IP.",
-                S(16), S(90), S(380), S(14), Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2);
+                S(16), S(104), S(416), S(18), Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
-            _localCaption = AddLabel(this, "ЛОКАЛЬНЫЙ ВХОД", S(16), S(532), S(240), S(14),
-                Theme.Font(8.5f, FontStyle.Bold), Tokens.Ink2);
+            _localCaption = AddLabel(this, "ЛОКАЛЬНЫЙ ВХОД", S(16), S(600), S(240), S(16),
+                Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
             _localCard = new Card();
-            _localCard.SetBounds(S(16), S(548), S(448), S(110));
+            _localCard.SetBounds(S(16), S(624), S(448), S(130));
             Controls.Add(_localCard);
 
-            _localUrl = AddLabel(_localCard, "http://127.0.0.1:18080", S(16), S(12), S(360), S(18),
-                Theme.Mono(9.5f, FontStyle.Regular), Tokens.Ink);
+            _localUrl = AddLabel(_localCard, "http://127.0.0.1:18080", S(16), S(12), S(360), S(20),
+                Theme.MonoPx(13f, FontWeight.Regular), Tokens.Ink);
             _copy = new IconButton();
             _copy.Icon = LucideIcon.Copy;
-            _copy.SetBounds(S(412), S(8), S(36), S(36));
+            _copy.ToolTip = "Скопировать адрес";
+            _copy.SetBounds(S(396), S(8), S(36), S(36));
             _copy.Click += delegate { CopyLocal(); };
             _localCard.Controls.Add(_copy);
 
             _localPort = new TextField();
             _localPort.LabelText = "Порт";
             _localPort.Value = _model.LocalPortText;
-            _localPort.SetBounds(S(16), S(38), S(120), S(66));
+            _localPort.SetBounds(S(16), S(46), S(120), S(72));
             _localPort.ValueChanged += delegate { SyncModel(); UpdateLocalUrl(); UpdateSaveState(); };
             _localCard.Controls.Add(_localPort);
 
             _localHint = AddLabel(_localCard, "Только локально. Вход без пароля — так задумано.",
-                S(148), S(42), S(290), S(30), Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2);
+                S(148), S(50), S(284), S(36), Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
             _test = new ApricotButton();
             _test.Text = "Проверить";
-            _test.SetBounds(S(16), S(674), S(120), S(34));
+            _test.SetBounds(S(16), S(778), S(120), S(34));
             _test.Click += delegate { TestClicked(); };
             Controls.Add(_test);
 
-            _testStatus = AddLabel(this, "", S(148), S(674), S(316), S(34),
-                Theme.Font(9f, FontStyle.Regular), Tokens.Ink2);
-            _testStatus.AutoEllipsis = true;
-            _testStatus.TextAlign = ContentAlignment.MiddleLeft;
+            _testStatus = new StatusLine();
+            _testStatus.SetBounds(S(148), S(778), S(316), S(34));
+            Controls.Add(_testStatus);
 
-            _status = AddLabel(this, "Мост выключен", S(16), S(716), S(230), S(20),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2);
+            _status = new StatusLine();
+            _status.Line = "Мост выключен";
+            _status.SetBounds(S(16), S(820), S(230), S(20));
+            Controls.Add(_status);
             _closeButton = new ApricotButton();
             _closeButton.Text = "Закрыть";
-            _closeButton.SetBounds(S(252), S(708), S(100), S(34));
+            _closeButton.SetBounds(S(252), S(812), S(100), S(34));
             _closeButton.Click += delegate { CloseRequested(); };
             Controls.Add(_closeButton);
 
             _save = new ApricotButton();
             _save.Text = "Сохранить";
             _save.Primary = true;
-            _save.SetBounds(S(364), S(708), S(100), S(34));
+            _save.SetBounds(S(364), S(812), S(100), S(34));
             _save.Click += delegate { SaveClicked(); };
             Controls.Add(_save);
 
@@ -264,26 +275,15 @@ namespace IPTray.UI
             if (status == null)
                 return;
             if (!string.IsNullOrEmpty(status.Error))
-            {
-                _status.Text = "Ошибка: " + status.Error;
-                _status.ForeColor = Tokens.Danger;
-            }
+                SetStatus(_status, "Ошибка: " + status.Error, Tokens.Danger, Tokens.Danger);
             else if (status.Blocked)
-            {
-                _status.Text = "Прокси остановлен: нет туннеля Happ";
-                _status.ForeColor = Tokens.Warning;
-            }
+                SetStatus(_status, "Остановлен: нет туннеля Happ", Tokens.Warning, Tokens.Warning);
             else if (status.Running)
-            {
-                _status.Text = "Мост запущен · 127.0.0.1:" + status.LocalPort +
-                    (status.Connections > 0 ? " · соединений: " + status.Connections : "");
-                _status.ForeColor = Tokens.Success;
-            }
+                SetStatus(_status, "Мост запущен" +
+                    (status.Connections > 0 ? " · соединений: " + status.Connections : ""),
+                    Tokens.Success, Tokens.Success);
             else
-            {
-                _status.Text = "Мост выключен";
-                _status.ForeColor = Tokens.Ink2;
-            }
+                SetStatus(_status, "Мост выключен", Tokens.Ink3, Tokens.Ink2);
 
             _geoNote.Text = status.GeoNote;
             _geoNote.ForeColor = status.GeoLoaded ? Tokens.Success : Tokens.Ink2;
@@ -293,8 +293,8 @@ namespace IPTray.UI
         {
             _test.Enabled = true;
             _test.Text = "Проверить";
-            _testStatus.Text = text ?? "";
-            _testStatus.ForeColor = ok ? Tokens.Success : Tokens.Danger;
+            SetStatus(_testStatus, text ?? "", ok ? Tokens.Success : Tokens.Danger,
+                ok ? Tokens.Success : Tokens.Danger);
         }
 
         public void SetEnabledState(bool enabled)
@@ -408,8 +408,7 @@ namespace IPTray.UI
             }
             _model.MarkSaved();
             UpdateSaveState();
-            _testStatus.Text = "Сохранено";
-            _testStatus.ForeColor = Tokens.Success;
+            SetStatus(_testStatus, "Сохранено", Tokens.Success, Tokens.Success);
         }
 
         private void TestClicked()
@@ -424,8 +423,7 @@ namespace IPTray.UI
             }
             _test.Enabled = false;
             _test.Text = "Проверяю…";
-            _testStatus.Text = "Проверяю…";
-            _testStatus.ForeColor = Tokens.Ink2;
+            SetStatus(_testStatus, "Проверяю…", Tokens.Ink3, Tokens.Ink2);
             Action<ProxyConfig> handler = TestRequested;
             if (handler != null)
                 handler(config);
@@ -446,8 +444,7 @@ namespace IPTray.UI
                 _updating = false;
                 SyncModel();
                 UpdateSaveState();
-                _testStatus.Text = "Данные вставлены";
-                _testStatus.ForeColor = Tokens.Success;
+                SetStatus(_testStatus, "Данные вставлены", Tokens.Success, Tokens.Success);
             }
             catch (Exception ex)
             {
@@ -460,8 +457,7 @@ namespace IPTray.UI
             try
             {
                 Clipboard.SetText(_localUrl.Text);
-                _testStatus.Text = "Адрес скопирован";
-                _testStatus.ForeColor = Tokens.Success;
+                SetStatus(_testStatus, "Адрес скопирован", Tokens.Success, Tokens.Success);
             }
             catch (Exception ex)
             {
@@ -491,6 +487,34 @@ namespace IPTray.UI
         {
             SyncModel();
             _save.Enabled = _model.Dirty && _model.Errors.Length == 0;
+            UpdateFieldErrors();
+        }
+
+        private void UpdateFieldErrors()
+        {
+            if (!_showErrors)
+            {
+                _host.ErrorText = "";
+                _port.ErrorText = "";
+                _localPort.ErrorText = "";
+                return;
+            }
+
+            ProxyConfig config = _model.Current;
+            string host = (config.Host ?? "").Trim();
+            _host.ErrorText = host.Length == 0
+                ? "Укажите адрес"
+                : (host.Contains("://") || host.Contains("/") || HasWhitespace(host) ? "Без схемы и пробелов" : "");
+            _port.ErrorText = config.Port < 1 || config.Port > 65535 ? "1–65535" : "";
+            _localPort.ErrorText = config.LocalPort < 1 || config.LocalPort > 65535 ? "1–65535" : "";
+        }
+
+        private static bool HasWhitespace(string text)
+        {
+            for (int i = 0; i < text.Length; i++)
+                if (char.IsWhiteSpace(text[i]))
+                    return true;
+            return false;
         }
 
         private void UpdateLocalUrl()
@@ -503,8 +527,17 @@ namespace IPTray.UI
 
         private void ShowError(string error)
         {
-            _testStatus.Text = error ?? "";
-            _testStatus.ForeColor = Tokens.Danger;
+            _showErrors = true;
+            UpdateSaveState();
+            SetStatus(_testStatus, error ?? "", Tokens.Danger, Tokens.Danger);
+        }
+
+        private static void SetStatus(StatusLine line, string text, Color tone, Color textColor)
+        {
+            line.Line = text ?? "";
+            line.Tone = tone;
+            line.TextColor = textColor;
+            line.Invalidate();
         }
 
         private void CloseRequested()
@@ -547,6 +580,18 @@ namespace IPTray.UI
             return true;
         }
 
+        protected override void OnShown(EventArgs e)
+        {
+            Theme.NoteMouse();
+            base.OnShown(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Theme.NoteMouse();
+            base.OnMouseDown(e);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             if (!_closing && !TryClose())
@@ -567,6 +612,8 @@ namespace IPTray.UI
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            Theme.NoteKeyboard();
+            Invalidate(true);
             if (e.KeyCode == Keys.Escape)
             {
                 CloseRequested();
@@ -592,6 +639,12 @@ namespace IPTray.UI
             {
                 int round = 2;
                 DwmSetWindowAttribute(Handle, 33, ref round, 4);
+                int dark = 1;
+                DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+                DwmSetWindowAttribute(Handle, 19, ref dark, 4);
+                // Keep the AutoScroll bar dark when the window is taller
+                // than the working area (125-150% DPI).
+                SetWindowTheme(Handle, "DarkMode_Explorer", null);
             }
             catch
             {
@@ -609,7 +662,8 @@ namespace IPTray.UI
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen pen = new Pen(Tokens.Line))
+            float k = DeviceDpi / 96f;
+            using (Pen pen = new Pen(Tokens.Line, Math.Max(1f, k)))
             using (GraphicsPath path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), S(Tokens.RadiusXl)))
                 e.Graphics.DrawPath(pen, path);
         }

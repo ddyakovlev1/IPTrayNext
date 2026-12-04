@@ -1,8 +1,85 @@
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace IPTray.UI
 {
+    // A small 16 ms tween used by custom controls for hover and press states.
+    public sealed class AnimatedFloat : IDisposable
+    {
+        private readonly Control _owner;
+        private readonly Timer _timer = new Timer();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private float _from;
+        private float _to;
+        private float _value;
+        private double _start;
+        private int _duration;
+
+        public AnimatedFloat(Control owner, float initial)
+        {
+            _owner = owner;
+            _value = initial;
+            _to = initial;
+            _timer.Interval = 16;
+            _timer.Tick += delegate { Tick(); };
+        }
+
+        public float Value
+        {
+            get { return _value; }
+        }
+
+        public void Set(float value)
+        {
+            _timer.Stop();
+            _from = value;
+            _to = value;
+            _value = value;
+            _owner.Invalidate();
+        }
+
+        public void To(float target, int duration)
+        {
+            if (Math.Abs(_to - target) < 0.0001f && _timer.Enabled)
+                return;
+            _from = _value;
+            _to = target;
+            _duration = Math.Max(1, duration);
+            _start = _clock.Elapsed.TotalMilliseconds;
+            if (!Motion.AnimationsEnabled)
+            {
+                _timer.Stop();
+                _value = target;
+                _owner.Invalidate();
+                return;
+            }
+            _timer.Start();
+        }
+
+        private void Tick()
+        {
+            double t = (_clock.Elapsed.TotalMilliseconds - _start) / _duration;
+            if (t >= 1.0)
+            {
+                _value = _to;
+                _timer.Stop();
+            }
+            else
+            {
+                _value = _from + (_to - _from) * (float)Motion.EaseOut(t);
+            }
+            _owner.Invalidate();
+        }
+
+        public void Dispose()
+        {
+            _timer.Stop();
+            _timer.Dispose();
+        }
+    }
+
     public static class Motion
     {
         private const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
@@ -29,8 +106,7 @@ namespace IPTray.UI
 
         public static double EaseOut(double t)
         {
-            t = Clamp(t);
-            return 1.0 - (1.0 - t) * (1.0 - t);
+            return CubicBezier(0.5, 1.0, 0.89, 1.0, Clamp(t));
         }
 
         public static double EaseInOut(double t)

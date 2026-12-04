@@ -9,6 +9,8 @@ namespace IPTray.UI.Controls
     {
         private string[] _options = new string[0];
         private int _selected;
+        private int _hoverIndex = -1;
+        private readonly AnimatedFloat _hover;
 
         public event EventHandler SelectedIndexChanged;
 
@@ -16,10 +18,11 @@ namespace IPTray.UI.Controls
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 30;
-            Font = Theme.Font(9.5f, FontStyle.Regular);
+            Height = 32;
+            Font = Theme.Px(13f, FontWeight.Medium);
             BackColor = Tokens.Bg;
             Cursor = Cursors.Hand;
+            _hover = new AnimatedFloat(this, 0f);
         }
 
         public string[] Options
@@ -29,6 +32,7 @@ namespace IPTray.UI.Controls
             {
                 _options = value ?? new string[0];
                 _selected = 0;
+                _hoverIndex = -1;
                 Invalidate();
             }
         }
@@ -50,44 +54,96 @@ namespace IPTray.UI.Controls
             }
         }
 
+        private int HitTest(int x)
+        {
+            if (_options.Length == 0)
+                return -1;
+            int index = x * _options.Length / Math.Max(1, Width);
+            return Math.Max(0, Math.Min(_options.Length - 1, index));
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            int hit = HitTest(e.X);
+            if (hit != _hoverIndex)
+            {
+                _hoverIndex = hit;
+                _hover.Set(0f);
+                if (hit >= 0)
+                    _hover.To(1f, Tokens.DurationHover);
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hoverIndex = -1;
+            _hover.To(0f, Tokens.DurationHover);
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Theme.NoteMouse();
+            base.OnMouseDown(e);
+        }
+
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
             if (_options.Length == 0)
                 return;
-            int segment = Math.Max(0, Math.Min(_options.Length - 1, e.X * _options.Length / Math.Max(1, Width)));
-            SelectedIndex = segment;
+            SelectedIndex = HitTest(e.X);
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            float k = DeviceDpi / 96f;
             g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
 
-            using (GraphicsPath track = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Tokens.RadiusMd))
+            using (GraphicsPath track = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1, Height - 1), Tokens.RadiusMd * k))
             using (SolidBrush brush = new SolidBrush(Tokens.Surface2))
                 g.FillPath(brush, track);
 
             if (_options.Length == 0)
                 return;
 
-            float segmentWidth = (Width - 4f) / _options.Length;
-            RectangleF selected = new RectangleF(2f + _selected * segmentWidth, 2f, segmentWidth, Height - 4f);
-            using (GraphicsPath path = Theme.RoundRect(selected, 8f))
+            float segmentWidth = (Width - 4f * k) / _options.Length;
+            RectangleF selected = new RectangleF(2f * k + _selected * segmentWidth, 2f * k, segmentWidth, Height - 4f * k);
+            using (GraphicsPath path = Theme.RoundRect(selected, 8f * k))
             using (SolidBrush brush = new SolidBrush(Tokens.Surface3))
                 g.FillPath(brush, path);
+            using (GraphicsPath path = Theme.RoundRect(selected, 8f * k))
+                Theme.DrawHairline(g, path, 22);
 
             for (int i = 0; i < _options.Length; i++)
             {
                 RectangleF rect = new RectangleF(i * segmentWidth, 0, segmentWidth, Height);
+                Color color;
+                if (i == _selected)
+                    color = Tokens.Ink;
+                else if (i == _hoverIndex)
+                    color = Theme.Mix(Tokens.Ink2, Tokens.Ink, _hover.Value);
+                else
+                    color = Tokens.Ink2;
                 TextRenderer.DrawText(g, _options[i], Font,
                     new Rectangle((int)rect.X, 0, (int)rect.Width, Height),
-                    i == _selected ? Tokens.Ink : Tokens.Ink2,
+                    color,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
                     TextFormatFlags.NoPrefix);
             }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _hover.Dispose();
+            base.Dispose(disposing);
         }
     }
 }

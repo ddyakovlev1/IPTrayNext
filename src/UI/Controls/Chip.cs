@@ -20,7 +20,7 @@ namespace IPTray.UI.Controls
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             Height = 22;
-            Font = Theme.Font(9f, FontStyle.Regular);
+            Font = Theme.Px(12f, FontWeight.Medium);
             BackColor = Tokens.Bg;
             ForeColor = Tokens.Ink2;
         }
@@ -37,9 +37,10 @@ namespace IPTray.UI.Controls
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
 
+            float k = DeviceDpi / 96f;
             Color fill = _changed ? Tokens.AccentSoft : Tokens.Surface2;
             Color ink = _changed ? Tokens.AccentText : Tokens.Ink2;
-            using (GraphicsPath path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Tokens.RadiusSm))
+            using (GraphicsPath path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Tokens.RadiusSm * k))
             using (SolidBrush brush = new SolidBrush(fill))
                 g.FillPath(brush, path);
 

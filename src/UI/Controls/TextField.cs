@@ -1,19 +1,15 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace IPTray.UI.Controls
 {
     public class TextField : Control
     {
-        private const int EM_SETCUEBANNER = 0x1501;
-
-        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, string lParam);
-
         private readonly TextBox _box;
+        private readonly Label _placeholderLabel;
+        private readonly AnimatedFloat _focus;
         private string _labelText;
         private string _placeholder;
         private string _errorText;
@@ -21,7 +17,6 @@ namespace IPTray.UI.Controls
         private bool _readOnly;
         private bool _mono;
         private bool _setting;
-        private bool _active;
 
         public event EventHandler ValueChanged;
 
@@ -29,21 +24,35 @@ namespace IPTray.UI.Controls
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Height = 66;
+            Height = 72;
             BackColor = Tokens.Bg;
             ForeColor = Tokens.Ink;
-            Font = Theme.Font(9f, FontStyle.Regular);
+            Font = Theme.Px(15f, FontWeight.Regular);
+            _focus = new AnimatedFloat(this, 0f);
 
             _box = new TextBox();
             _box.BorderStyle = BorderStyle.None;
             _box.BackColor = Tokens.Surface2;
             _box.ForeColor = Tokens.Ink;
-            _box.Font = Theme.Font(10f, FontStyle.Regular);
+            _box.Font = Theme.Px(15f, FontWeight.Regular);
             _box.TextChanged += BoxTextChanged;
-            _box.GotFocus += delegate { _active = true; Invalidate(); };
-            _box.LostFocus += delegate { _active = false; Invalidate(); };
-            _box.HandleCreated += delegate { ApplyCue(); };
+            _box.GotFocus += delegate { _focus.To(1f, Tokens.DurationCheck); UpdatePlaceholder(); Invalidate(); };
+            _box.LostFocus += delegate { _focus.To(0f, Tokens.DurationCheck); UpdatePlaceholder(); Invalidate(); };
+            _box.KeyDown += delegate { Theme.NoteKeyboard(); };
+            _box.MouseDown += delegate { Theme.NoteMouse(); };
             Controls.Add(_box);
+
+            _placeholderLabel = new Label();
+            _placeholderLabel.AutoSize = false;
+            _placeholderLabel.BackColor = Tokens.Surface2;
+            _placeholderLabel.ForeColor = Tokens.Ink3;
+            _placeholderLabel.Font = Theme.Px(15f, FontWeight.Regular);
+            _placeholderLabel.TextAlign = ContentAlignment.MiddleLeft;
+            _placeholderLabel.Cursor = Cursors.IBeam;
+            _placeholderLabel.MouseDown += delegate { Theme.NoteMouse(); _box.Focus(); };
+            Controls.Add(_placeholderLabel);
+            _placeholderLabel.BringToFront();
+
             LayoutBox();
         }
 
@@ -55,6 +64,7 @@ namespace IPTray.UI.Controls
                 _setting = true;
                 _box.Text = value ?? "";
                 _setting = false;
+                UpdatePlaceholder();
                 Invalidate();
             }
         }
@@ -68,7 +78,7 @@ namespace IPTray.UI.Controls
         public string Placeholder
         {
             get { return _placeholder; }
-            set { _placeholder = value; ApplyCue(); }
+            set { _placeholder = value; _placeholderLabel.Text = value ?? ""; UpdatePlaceholder(); }
         }
 
         public string ErrorText
@@ -107,7 +117,9 @@ namespace IPTray.UI.Controls
             set
             {
                 _mono = value;
-                _box.Font = value ? Theme.Mono(10f, FontStyle.Regular) : Theme.Font(10f, FontStyle.Regular);
+                _box.Font = value ? Theme.MonoPx(13f, FontWeight.Regular) : Theme.Px(15f, FontWeight.Regular);
+                _placeholderLabel.Font = _box.Font;
+                LayoutBox();
                 Invalidate();
             }
         }
@@ -119,6 +131,7 @@ namespace IPTray.UI.Controls
 
         private void BoxTextChanged(object sender, EventArgs e)
         {
+            UpdatePlaceholder();
             if (_setting)
                 return;
             EventHandler handler = ValueChanged;
@@ -126,10 +139,32 @@ namespace IPTray.UI.Controls
                 handler(this, EventArgs.Empty);
         }
 
-        private void ApplyCue()
+        private void UpdatePlaceholder()
         {
-            if (_box.IsHandleCreated && !string.IsNullOrEmpty(_placeholder))
-                SendMessage(_box.Handle, EM_SETCUEBANNER, (IntPtr)1, _placeholder);
+            _placeholderLabel.Visible = string.IsNullOrEmpty(_box.Text) && !_box.Focused && !string.IsNullOrEmpty(_placeholder);
+        }
+
+        protected override void OnEnabledChanged(EventArgs e)
+        {
+            _box.Enabled = Enabled;
+            _placeholderLabel.Enabled = Enabled;
+            _box.BackColor = Enabled ? Tokens.Surface2 : Theme.Disabled(Tokens.Surface2, Parent != null ? Parent.BackColor : Tokens.Bg);
+            _box.ForeColor = Enabled ? (_readOnly ? Tokens.Ink2 : Tokens.Ink) : Tokens.Ink3;
+            _placeholderLabel.BackColor = _box.BackColor;
+            Invalidate();
+            base.OnEnabledChanged(e);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Theme.NoteMouse();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            Theme.NoteKeyboard();
+            base.OnKeyDown(e);
         }
 
         protected override void OnResize(EventArgs e)
@@ -142,44 +177,67 @@ namespace IPTray.UI.Controls
         {
             if (_box == null)
                 return;
-            int top = 18 + (34 - _box.PreferredHeight) / 2;
-            _box.SetBounds(18, top, Math.Max(10, Width - 36), _box.PreferredHeight);
+            float k = DeviceDpi / 96f;
+            int top = (int)Math.Round(20f * k + (34f * k - _box.PreferredHeight) / 2f);
+            _box.SetBounds((int)Math.Round(18f * k), top,
+                Math.Max(10, Width - (int)Math.Round(36f * k)), _box.PreferredHeight);
+            _placeholderLabel.SetBounds((int)Math.Round(18f * k), (int)Math.Round(20f * k),
+                Math.Max(10, Width - (int)Math.Round(36f * k)), (int)Math.Round(34f * k));
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
+            float k = DeviceDpi / 96f;
+            Color parent = Parent != null ? Parent.BackColor : Tokens.Bg;
+            g.Clear(parent);
 
             if (!string.IsNullOrEmpty(_labelText))
             {
-                TextRenderer.DrawText(g, _labelText, Theme.Font(9f, FontStyle.Regular),
-                    new Rectangle(0, 0, Width, 16), Tokens.Ink2,
+                TextRenderer.DrawText(g, _labelText, Theme.Px(13f, FontWeight.Regular),
+                    new Rectangle(0, 0, Width, (int)Math.Round(18f * k)), Enabled ? Tokens.Ink2 : Tokens.Ink3,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
 
-            RectangleF field = new RectangleF(0.5f, 18.5f, Width - 1f, 33f);
-            using (GraphicsPath path = Theme.RoundRect(field, Tokens.RadiusMd))
-            using (SolidBrush brush = new SolidBrush(Tokens.Surface2))
+            RectangleF field = new RectangleF(0.5f, 20.5f * k, Width - 1f, 33f * k);
+            Color fieldFill = Enabled ? Tokens.Surface2 : Theme.Disabled(Tokens.Surface2, parent);
+            using (GraphicsPath path = Theme.RoundRect(field, Tokens.RadiusMd * k))
+            using (SolidBrush brush = new SolidBrush(fieldFill))
                 g.FillPath(brush, path);
 
-            Color border = !string.IsNullOrEmpty(_errorText)
+            bool error = !string.IsNullOrEmpty(_errorText);
+            Color border = error
                 ? Tokens.Danger
-                : (_active ? Tokens.Accent : Tokens.ControlBorder);
-            float width = (_active || !string.IsNullOrEmpty(_errorText)) ? 2f : 1f;
-            using (Pen pen = new Pen(border, width))
-            using (GraphicsPath path = Theme.RoundRect(field, Tokens.RadiusMd))
+                : Theme.Mix(Tokens.ControlBorder, Tokens.Accent, _focus.Value);
+            using (GraphicsPath path = Theme.RoundRect(field, Tokens.RadiusMd * k))
+            using (Pen pen = new Pen(border, Math.Max(1f, k)))
                 g.DrawPath(pen, path);
 
-            if (!string.IsNullOrEmpty(_errorText))
+            if (error || _focus.Value > 0.02f)
             {
-                TextRenderer.DrawText(g, _errorText, Theme.Font(8.5f, FontStyle.Regular),
-                    new Rectangle(0, 54, Width, 16), Tokens.Danger,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
-                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+                using (GraphicsPath path = Theme.RoundRect(
+                    new RectangleF(1.5f * k, 21.5f * k, Width - 3f * k, 31f * k), Tokens.RadiusMd * k - k))
+                using (Pen pen = new Pen(border, error ? Math.Max(1f, k) : Math.Max(0.1f, _focus.Value * k)))
+                    g.DrawPath(pen, path);
             }
+
+            if (error)
+            {
+                TextRenderer.DrawText(g, _errorText, Theme.Px(12f, FontWeight.Regular),
+                    new Rectangle(0, (int)Math.Round(56f * k), Width, (int)Math.Round(16f * k)), Tokens.Danger,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
+                    TextFormatFlags.NoPrefix);
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _focus.Dispose();
+            base.Dispose(disposing);
         }
     }
 }

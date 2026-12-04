@@ -13,9 +13,10 @@ namespace IPTray.UI
         private const int SeparatorHeight = 9;
         private const int Pad = 4;
         private const int MarkColumn = 16;
-        private const int TextLeft = 32;
+        private const int TextLeft = 36;
         private const int RightPad = 12;
         private readonly float _scale;
+        private readonly AnimatedFloat _hoverAnim;
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -33,7 +34,8 @@ namespace IPTray.UI
             _items = items;
             using (Graphics g = CreateGraphics())
                 _scale = g.DpiX / 96f;
-            _font = Theme.Font(9.5f, FontStyle.Regular);
+            _font = Theme.Px(13f, FontWeight.Regular);
+            _hoverAnim = new AnimatedFloat(this, 0f);
 
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -115,10 +117,12 @@ namespace IPTray.UI
             if (x + Width > area.Right - 4) x = area.Right - Width - 4;
             if (y + Height > area.Bottom - 4) y = area.Bottom - Height - 4;
             Location = new Point(x, y);
+            Theme.NoteMouse();
+            _hoverAnim.Set(0f);
             Show();
             Activate();
             Focus();
-            _selected = FirstEnabled();
+            _selected = -1;
             Invalidate();
         }
 
@@ -134,10 +138,14 @@ namespace IPTray.UI
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Tokens.Surface);
+            g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
 
-            using (Pen border = new Pen(Tokens.Line))
-                g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
+            using (GraphicsPath surface = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), S(Tokens.RadiusMd)))
+            {
+                using (SolidBrush brush = new SolidBrush(Tokens.Surface))
+                    g.FillPath(brush, surface);
+                Theme.DrawHairline(g, surface, 18);
+            }
 
             for (int i = 0; i < _items.Count; i++)
             {
@@ -147,19 +155,23 @@ namespace IPTray.UI
                 if (item.Separator)
                 {
                     using (Pen line = new Pen(Tokens.Line))
-                        g.DrawLine(line, S(Pad + 6), r.Y + r.Height / 2, Width - S(Pad + 6), r.Y + r.Height / 2);
+                        g.DrawLine(line, S(Pad + 8), r.Y + r.Height / 2, Width - S(Pad + 8), r.Y + r.Height / 2);
                     continue;
                 }
 
-                if (i == _hover || i == _selected)
+                float highlight = i == _selected ? 1f : 0f;
+                if (i == _hover)
+                    highlight = _hoverAnim.Value;
+                if (highlight > 0.001f)
                 {
-                    using (GraphicsPath path = Theme.RoundRect(new RectangleF(r.X + 2, r.Y + 2, r.Width - 4, r.Height - 4), Tokens.RadiusSm))
-                    using (SolidBrush brush = new SolidBrush(i == _hover ? Tokens.Surface2 : Tokens.Surface3))
+                    Color fill = Theme.Mix(Tokens.Surface, Tokens.Surface2, highlight);
+                    using (GraphicsPath path = Theme.RoundRect(new RectangleF(r.X + 2, r.Y + 2, r.Width - 4, r.Height - 4), S(Tokens.RadiusSm)))
+                    using (SolidBrush brush = new SolidBrush(fill))
                         g.FillPath(brush, path);
                 }
 
                 if (item.Checked)
-                    Lucide.Draw(g, new RectangleF(r.X + S(8), r.Y + S(7), S(MarkColumn), S(MarkColumn)), Tokens.Accent, LucideIcon.Check);
+                    Lucide.Draw(g, new RectangleF(r.X + S(8), r.Y + S(7), S(MarkColumn), S(MarkColumn)), Tokens.Accent, LucideIcon.Check, 2f);
 
                 Color ink = item.Enabled ? Tokens.Ink : Tokens.Ink3;
                 TextRenderer.DrawText(g, item.Text ?? "", _font,
@@ -174,10 +186,14 @@ namespace IPTray.UI
         {
             base.OnMouseMove(e);
             int hit = HitTest(e.Location);
+            Theme.NoteMouse();
             if (hit != _hover)
             {
                 _hover = hit;
                 if (hit >= 0) _selected = hit;
+                _hoverAnim.Set(0f);
+                if (hit >= 0)
+                    _hoverAnim.To(1f, Tokens.DurationHover);
                 Invalidate();
             }
         }
@@ -186,12 +202,15 @@ namespace IPTray.UI
         {
             base.OnMouseLeave(e);
             _hover = -1;
+            _selected = -1;
+            _hoverAnim.To(0f, Tokens.DurationHover);
             Invalidate();
         }
 
         protected override void OnMouseClick(MouseEventArgs e)
         {
             base.OnMouseClick(e);
+            Theme.NoteMouse();
             int hit = HitTest(e.Location);
             if (hit >= 0 && _items[hit].Enabled && !_items[hit].Separator)
                 InvokeItem(hit);
@@ -200,6 +219,7 @@ namespace IPTray.UI
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            Theme.NoteKeyboard();
             if (e.KeyCode == Keys.Escape)
             {
                 Close();
@@ -256,10 +276,20 @@ namespace IPTray.UI
                 handler(action);
         }
 
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            using (GraphicsPath path = Theme.RoundRect(new RectangleF(0, 0, Width - 1, Height - 1), S(Tokens.RadiusMd)))
+                Region = new Region(path);
+        }
+
         protected override void Dispose(bool disposing)
         {
             if (disposing)
+            {
                 _font.Dispose();
+                _hoverAnim.Dispose();
+            }
             base.Dispose(disposing);
         }
     }

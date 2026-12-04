@@ -667,6 +667,17 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Theme_Px_UsesCssPixels()
+        {
+            using (Font body = Theme.Px(15f, FontWeight.Regular))
+            using (Font title = Theme.Px(20f, FontWeight.Semibold))
+            {
+                Assert.True(Math.Abs(body.SizeInPoints - 11.25f) < 0.05f);
+                Assert.True(Math.Abs(title.SizeInPoints - 15f) < 0.05f);
+            }
+        }
+
+        [Test]
         public static void Tokens_MatchApricot()
         {
             Assert.Equal(Color.FromArgb(0x0f, 0x0f, 0x10), Tokens.Bg);

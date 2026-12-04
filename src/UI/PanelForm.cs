@@ -12,25 +12,6 @@ namespace IPTray.UI
 {
     public class PanelForm : Form, IPanelSink
     {
-        private sealed class Card : Panel
-        {
-            public Card()
-            {
-                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                         ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-                BackColor = Tokens.Bg;
-            }
-
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-                e.Graphics.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
-                using (GraphicsPath path = Theme.RoundRect(new RectangleF(0, 0, Width - 1, Height - 1), Tokens.RadiusLg))
-                using (SolidBrush brush = new SolidBrush(Tokens.Surface))
-                    e.Graphics.FillPath(brush, path);
-            }
-        }
-
         private sealed class FlagBox : Control
         {
             private Image _image;
@@ -56,9 +37,10 @@ namespace IPTray.UI
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                float k = DeviceDpi / 96f;
                 g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
                 RectangleF box = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
-                using (GraphicsPath path = Theme.RoundRect(box, Tokens.RadiusSm))
+                using (GraphicsPath path = Theme.RoundRect(box, Tokens.RadiusSm * k))
                 {
                     using (SolidBrush back = new SolidBrush(Tokens.Surface2))
                         g.FillPath(back, path);
@@ -74,9 +56,10 @@ namespace IPTray.UI
                     }
                     else
                     {
-                        Lucide.Draw(g, new RectangleF(Width / 2f - 10f, Height / 2f - 10f, 20f, 20f), Tokens.Ink2, LucideIcon.Globe);
+                        float icon = 20f * k;
+                        Lucide.Draw(g, new RectangleF(Width / 2f - icon / 2f, Height / 2f - icon / 2f, icon, icon), Tokens.Ink2, LucideIcon.Globe);
                     }
-                    using (Pen border = new Pen(Tokens.Line))
+                    using (Pen border = new Pen(Tokens.Line, Math.Max(1f, k)))
                         g.DrawPath(border, path);
                 }
             }
@@ -105,12 +88,14 @@ namespace IPTray.UI
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                float k = DeviceDpi / 96f;
                 g.Clear(Parent != null ? Parent.BackColor : Tokens.Bg);
                 Color color = PanelForm.ToneColor(Tone);
-                using (SolidBrush dot = new SolidBrush(color))
-                    g.FillEllipse(dot, 0, (Height - 8) / 2f, 8, 8);
-                TextRenderer.DrawText(g, Line, Theme.Font(9.5f, FontStyle.Regular),
-                    new Rectangle(12, 0, Width - 12, Height), Tokens.Ink2,
+                float dot = 8f * k;
+                using (SolidBrush brush = new SolidBrush(color))
+                    g.FillEllipse(brush, 0, (Height - dot) / 2f, dot, dot);
+                TextRenderer.DrawText(g, Line, Theme.Px(13f, FontWeight.Regular),
+                    new Rectangle((int)Math.Round(12f * k), 0, Width - (int)Math.Round(12f * k), Height), Tokens.Ink2,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
                     TextFormatFlags.NoPrefix);
@@ -134,7 +119,7 @@ namespace IPTray.UI
         private readonly Panel _divider;
         private readonly Label _proxyTitle;
         private readonly Label _proxyStatus;
-        private readonly Label _proxyLink;
+        private readonly ApricotButton _proxyLink;
         private readonly SwitchControl _proxySwitch;
         private readonly Label _timeCaption;
         private readonly Card _timeCard;
@@ -175,18 +160,19 @@ namespace IPTray.UI
             ForeColor = Tokens.Ink;
             DoubleBuffered = true;
             KeyPreview = true;
-            Font = Theme.Font(9.5f, FontStyle.Regular);
+            Font = Theme.Px(15f, FontWeight.Regular);
             Text = "IP Tray";
             Width = S(360);
-            Height = S(430);
+            Height = S(478);
             Opacity = 0;
 
-            _caption = AddLabel("ВНЕШНИЙ IP", S(16), S(14), S(220), S(14),
-                Theme.Font(8.5f, FontStyle.Bold), Tokens.Ink2, ContentAlignment.MiddleLeft);
-            _ip = AddLabel("Получаю IP…", S(16), S(28), S(250), S(30),
-                Theme.Font(15f, FontStyle.Bold), Tokens.Ink, ContentAlignment.MiddleLeft);
-            _location = AddLabel("", S(16), S(58), S(250), S(18),
-                Theme.Font(9.5f, FontStyle.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _caption = AddLabel("ВНЕШНИЙ IP", S(16), S(14), S(220), S(16),
+                Theme.Px(12f, FontWeight.Medium), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _ip = AddLabel("Получаю IP…", S(16), S(30), S(250), S(30),
+                Theme.Px(20f, FontWeight.Semibold), Tokens.Ink, ContentAlignment.MiddleLeft);
+            _location = AddLabel("", S(16), S(60), S(250), S(20),
+                Theme.Px(13f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _location.AutoEllipsis = true;
             _location.Cursor = Cursors.Hand;
             _location.Click += delegate
             {
@@ -195,79 +181,84 @@ namespace IPTray.UI
             };
 
             _ping = new PingLine();
-            _ping.SetBounds(S(16), S(78), S(268), S(18));
+            _ping.SetBounds(S(16), S(82), S(268), S(18));
             Controls.Add(_ping);
 
             _flag = new FlagBox();
             _flag.SetBounds(S(296), S(16), S(48), S(34));
             Controls.Add(_flag);
 
-            _accessCaption = AddLabel("ДОСТУП", S(16), S(110), S(160), S(12),
-                Theme.Font(8.5f, FontStyle.Bold), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _accessCaption = AddLabel("ДОСТУП", S(16), S(112), S(160), S(16),
+                Theme.Px(12f, FontWeight.Medium), Tokens.Ink2, ContentAlignment.MiddleLeft);
 
             _accessCard = new Card();
-            _accessCard.SetBounds(S(16), S(126), S(328), S(116));
+            _accessCard.SetBounds(S(16), S(136), S(328), S(130));
             Controls.Add(_accessCard);
 
-            _killTitle = AddCardLabel(_accessCard, "Kill switch", S(14), S(12), S(220), S(18),
-                Theme.Font(10.5f, FontStyle.Regular), Tokens.Ink, ContentAlignment.MiddleLeft);
-            _killSub = AddCardLabel(_accessCard, "Блокировать трафик мимо VPN", S(14), S(28), S(240), S(14),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _killTitle = AddCardLabel(_accessCard, "Kill switch", S(16), S(8), S(220), S(20),
+                Theme.Px(15f, FontWeight.Semibold), Tokens.Ink, ContentAlignment.MiddleLeft);
+            _killSub = AddCardLabel(_accessCard, "Блокировать трафик мимо VPN", S(16), S(28), S(236), S(18),
+                Theme.Px(12f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _killSub.AutoEllipsis = true;
             _killSwitch = new SwitchControl();
-            _killSwitch.SetBounds(S(270), S(10), S(44), S(26));
+            _killSwitch.SetBounds(S(268), S(6), S(44), S(26));
             _killSwitch.Toggled += delegate { if (!_updating && ToggleKillSwitch != null) ToggleKillSwitch(); };
             _accessCard.Controls.Add(_killSwitch);
 
             _divider = new Panel();
             _divider.BackColor = Tokens.Line;
-            _divider.SetBounds(S(14), S(46), S(300), 1);
+            _divider.SetBounds(S(16), S(54), S(296), 1);
             _accessCard.Controls.Add(_divider);
 
-            _proxyTitle = AddCardLabel(_accessCard, "Прокси", S(14), S(56), S(220), S(18),
-                Theme.Font(10.5f, FontStyle.Regular), Tokens.Ink, ContentAlignment.MiddleLeft);
-            _proxyStatus = AddCardLabel(_accessCard, "", S(14), S(72), S(290), S(14),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _proxyTitle = AddCardLabel(_accessCard, "Прокси", S(16), S(60), S(220), S(20),
+                Theme.Px(15f, FontWeight.Semibold), Tokens.Ink, ContentAlignment.MiddleLeft);
+            _proxyStatus = AddCardLabel(_accessCard, "", S(16), S(80), S(236), S(18),
+                Theme.Px(12f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
             _proxyStatus.AutoEllipsis = true;
             _proxyStatus.Cursor = Cursors.Hand;
             _proxyStatus.Click += delegate { if (OpenProxy != null) OpenProxy(); };
-            _proxyLink = AddCardLabel(_accessCard, "Настроить", S(14), S(88), S(120), S(14),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.AccentText, ContentAlignment.MiddleLeft);
-            _proxyLink.Cursor = Cursors.Hand;
+            _proxyLink = new ApricotButton();
+            _proxyLink.Plain = true;
+            _proxyLink.TextAlign = ContentAlignment.MiddleLeft;
+            _proxyLink.Font = Theme.Px(12f, FontWeight.Medium);
+            _proxyLink.Text = "Настроить";
+            _proxyLink.SetBounds(S(16), S(98), S(160), S(20));
             _proxyLink.Click += delegate { if (OpenProxy != null) OpenProxy(); };
+            _accessCard.Controls.Add(_proxyLink);
             _proxySwitch = new SwitchControl();
-            _proxySwitch.SetBounds(S(270), S(54), S(44), S(26));
+            _proxySwitch.SetBounds(S(268), S(58), S(44), S(26));
             _proxySwitch.Toggled += delegate { if (!_updating && ToggleProxy != null) ToggleProxy(); };
             _accessCard.Controls.Add(_proxySwitch);
 
-            _timeCaption = AddLabel("ВРЕМЯ", S(16), S(256), S(160), S(12),
-                Theme.Font(8.5f, FontStyle.Bold), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _timeCaption = AddLabel("ВРЕМЯ", S(16), S(290), S(160), S(16),
+                Theme.Px(12f, FontWeight.Medium), Tokens.Ink2, ContentAlignment.MiddleLeft);
 
             _timeCard = new Card();
-            _timeCard.SetBounds(S(16), S(272), S(328), S(94));
+            _timeCard.SetBounds(S(16), S(314), S(328), S(90));
             Controls.Add(_timeCard);
 
-            _tzTitle = AddCardLabel(_timeCard, "Пояс по IP", S(14), S(12), S(220), S(18),
-                Theme.Font(10.5f, FontStyle.Regular), Tokens.Ink, ContentAlignment.MiddleLeft);
+            _tzTitle = AddCardLabel(_timeCard, "Пояс по IP", S(16), S(10), S(236), S(20),
+                Theme.Px(15f, FontWeight.Semibold), Tokens.Ink, ContentAlignment.MiddleLeft);
             _tzSwitch = new SwitchControl();
-            _tzSwitch.SetBounds(S(270), S(10), S(44), S(26));
+            _tzSwitch.SetBounds(S(268), S(8), S(44), S(26));
             _tzSwitch.Toggled += delegate { if (!_updating && ToggleTimezone != null) ToggleTimezone(); };
             _timeCard.Controls.Add(_tzSwitch);
 
-            _tzIpCaption = AddCardLabel(_timeCard, "IP", S(14), S(48), S(60), S(16),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
-            _tzIpValue = AddCardLabel(_timeCard, "—", S(80), S(46), S(234), S(18),
-                Theme.Font(9f, FontStyle.Regular), Tokens.Ink, ContentAlignment.MiddleRight);
-            _tzIpValue.Font = Theme.Mono(9f, FontStyle.Regular);
-            _tzRealCaption = AddCardLabel(_timeCard, "Машина", S(14), S(68), S(60), S(16),
-                Theme.Font(8.5f, FontStyle.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
-            _tzRealValue = AddCardLabel(_timeCard, "—", S(80), S(66), S(234), S(18),
-                Theme.Font(9f, FontStyle.Regular), Tokens.Ink, ContentAlignment.MiddleRight);
-            _tzRealValue.Font = Theme.Mono(9f, FontStyle.Regular);
+            _tzIpCaption = AddCardLabel(_timeCard, "IP", S(16), S(38), S(60), S(18),
+                Theme.Px(12f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _tzIpValue = AddCardLabel(_timeCard, "—", S(80), S(38), S(232), S(18),
+                Theme.MonoPx(12f, FontWeight.Regular), Tokens.Ink, ContentAlignment.MiddleRight);
+            _tzIpValue.AutoEllipsis = true;
+            _tzRealCaption = AddCardLabel(_timeCard, "Машина", S(16), S(58), S(60), S(18),
+                Theme.Px(12f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
+            _tzRealValue = AddCardLabel(_timeCard, "—", S(80), S(58), S(232), S(18),
+                Theme.MonoPx(12f, FontWeight.Regular), Tokens.Ink, ContentAlignment.MiddleRight);
+            _tzRealValue.AutoEllipsis = true;
 
             _refresh = new ApricotButton();
             _refresh.Text = "Обновить";
             _refresh.Icon = LucideIcon.RefreshCw;
-            _refresh.SetBounds(S(16), S(380), S(328), S(34));
+            _refresh.SetBounds(S(16), S(428), S(328), S(34));
             _refresh.Click += delegate { if (RefreshPing != null) RefreshPing(); };
             Controls.Add(_refresh);
 
@@ -285,6 +276,7 @@ namespace IPTray.UI
             UpdateZones();
             PlaceNearTray();
             Opacity = 0;
+            Theme.NoteMouse();
             Show();
             Activate();
             if (_killSwitch.Enabled)
@@ -447,6 +439,7 @@ namespace IPTray.UI
             UpdateZones();
 
             _refresh.Enabled = !state.PingLoading;
+            _refresh.Spinning = state.PingLoading;
             _refresh.Text = state.PingLoading ? "Обновляю…" : "Обновить";
             _refresh.Invalidate();
 
@@ -566,14 +559,23 @@ namespace IPTray.UI
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen pen = new Pen(Tokens.Line))
+            float k = DeviceDpi / 96f;
+            using (Pen pen = new Pen(Tokens.Line, Math.Max(1f, k)))
             using (GraphicsPath path = Theme.RoundRect(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), S(Tokens.RadiusXl)))
                 e.Graphics.DrawPath(pen, path);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            Theme.NoteMouse();
+            base.OnMouseDown(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            Theme.NoteKeyboard();
+            Invalidate(true);
             if (e.KeyCode == Keys.Escape)
             {
                 HidePanel();

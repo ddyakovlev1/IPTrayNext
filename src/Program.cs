@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
+using IPTray.Net;
 using IPTray.System;
 using IPTray.UI;
 
@@ -26,6 +27,12 @@ namespace IPTray
                 return;
             }
 
+            if (HasArg(args, "--net-demo"))
+            {
+                RunNetDemo();
+                return;
+            }
+
             AppPaths paths = AppPaths.Default;
             paths.EnsureDirectories();
             Log.Init(paths.LogPath);
@@ -36,6 +43,28 @@ namespace IPTray
                 if (guard == null)
                     return;
                 Application.Run(new AppContext(settings));
+            }
+        }
+
+        private static void RunNetDemo()
+        {
+            string output = Path.Combine(Path.GetTempPath(), "iptray-net-demo.txt");
+            try
+            {
+                IpInfo info = IpClient.Fetch();
+                string flag = FlagCache.Fetch(info.CountryCode, Path.Combine(Path.GetTempPath(), "iptray-flags"));
+                double? ping = Ping.Measure();
+                File.WriteAllText(output,
+                    "ip=" + info.Ip + Environment.NewLine +
+                    "country=" + info.Country + Environment.NewLine +
+                    "city=" + info.City + Environment.NewLine +
+                    "tz=" + info.TimeZone + Environment.NewLine +
+                    "ping=" + (ping.HasValue ? ping.Value.ToString("0") : "none") + Environment.NewLine +
+                    "flag=" + (flag ?? "none") + Environment.NewLine);
+            }
+            catch (Exception ex)
+            {
+                File.WriteAllText(output, "error=" + ex.Message + Environment.NewLine);
             }
         }
 

@@ -1,7 +1,9 @@
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Net;
 using IPTray;
+using IPTray.Net;
 using IPTray.System;
 using IPTray.UI;
 using IPTray.UI.Controls;
@@ -91,6 +93,47 @@ namespace IPTray.Tests
             Assert.True(!imported.Timezone.Enabled);
             Assert.True(!imported.Timezone.Owned);
             Assert.Equal("example.com", imported.Proxy.Host);
+        }
+
+        [Test]
+        public static void IpClient_Parse_RejectsMissingIp()
+        {
+            Assert.Throws<GeoException>(delegate { IpClient.Parse("{\"success\":true}"); });
+        }
+
+        [Test]
+        public static void IpClient_Parse_ReadsTimezone()
+        {
+            IpInfo info = IpClient.Parse("{\"success\":true,\"ip\":\"1.2.3.4\",\"country\":\"США\",\"country_code\":\"us\",\"city\":\"Нью-Йорк\",\"timezone\":{\"id\":\"America/New_York\",\"offset\":-18000}}");
+            Assert.Equal("1.2.3.4", info.Ip);
+            Assert.Equal("US", info.CountryCode);
+            Assert.Equal("America/New_York", info.TimeZone);
+            Assert.Equal(-18000, info.TimeZoneOffset);
+        }
+
+        [Test]
+        public static void Ping_ParsesRussianAndEnglish()
+        {
+            Assert.Equal(24.0, Ping.Parse("Ответ от 1.1.1.1: время=24мс") ?? -1.0);
+            Assert.Equal(1.0, Ping.Parse("Reply from 1.1.1.1: time<1ms") ?? -1.0);
+            Assert.True(Ping.Parse("Превышен интервал ожидания") == null);
+        }
+
+        [Test]
+        public static void GeoList_ContainsV4AndV6()
+        {
+            GeoList geo = GeoList.Parse("5.8.0.0/16\n2a00:1fa0::/32\n");
+            Assert.True(geo.Contains(IPAddress.Parse("5.8.1.1")));
+            Assert.True(!geo.Contains(IPAddress.Parse("8.8.8.8")));
+            Assert.True(geo.Contains(IPAddress.Parse("2a00:1fa0::1")));
+        }
+
+        [Test]
+        public static void FlagCache_ValidCode()
+        {
+            Assert.True(FlagCache.ValidCode("gb"));
+            Assert.True(!FlagCache.ValidCode("g"));
+            Assert.True(!FlagCache.ValidCode("../x"));
         }
 
         [Test]

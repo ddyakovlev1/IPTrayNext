@@ -542,6 +542,22 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void NoConnectionMapInSource()
+        {
+            string root = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
+            string source = Path.Combine(root, "src");
+            Assert.True(Directory.Exists(source));
+            string[] files = Directory.GetFiles(source, "*.cs", SearchOption.AllDirectories);
+            for (int i = 0; i < files.Length; i++)
+            {
+                string text = File.ReadAllText(files[i]);
+                Assert.True(!text.Contains("Карта подключения"));
+                Assert.True(!text.Contains("ConnectionMap"));
+                Assert.True(!text.Contains("MapForm"));
+            }
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())

@@ -73,6 +73,7 @@ namespace IPTray
         }
 
         public event Action<IpInfo> IpUpdated;
+        public event EventHandler NetworkChanged;
 
         public void Start()
         {
@@ -122,6 +123,9 @@ namespace IPTray
         public void OnNetworkChanged()
         {
             RefreshAll();
+            EventHandler handler = NetworkChanged;
+            if (handler != null)
+                handler(this, EventArgs.Empty);
         }
 
         public bool WaitForIdle(int timeoutMs)

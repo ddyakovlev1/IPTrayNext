@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 using IPTray.Net;
@@ -22,6 +23,8 @@ namespace IPTray
         private readonly ProxyBridge _proxyBridge;
         private readonly TimeZoneController _timezone;
         private readonly Autostart _autostart;
+        private readonly SystemProxy _systemProxy;
+        private readonly AppCoordinator _coordinator;
         private ProxyForm _proxyForm;
         private TrayMenuForm _menu;
         private DateTime _lastPanelHide = DateTime.MinValue;
@@ -46,8 +49,6 @@ namespace IPTray
                 SaveSettings,
                 new TzUtil(),
                 delegate { return DateTime.UtcNow; });
-            try { _timezone.Recover(); }
-            catch (Exception ex) { Log.Error("Не удалось восстановить часовой пояс", ex); }
 
             _trayIcon = Theme.AppIcon();
             _tray = new NotifyIcon();
@@ -82,30 +83,57 @@ namespace IPTray
             _controller.State.TimezoneOn = settings.Timezone.Enabled;
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _controller.IpUpdated += OnIpUpdated;
+            _controller.NetworkChanged += delegate
+            {
+                _coordinator.OnNetworkChanged();
+                _controller.State.ProxyEnabled = _settings.Proxy.Enabled && _proxyBridge.Running;
+                _controller.State.ProxyRunning = _proxyBridge.Running;
+                _controller.State.ProxyError = _proxyBridge.LastError ?? "";
+                _panel.Render(_controller.State);
+            };
 
             _autostart = new Autostart(new ProcessRunner(), "IPTrayNext", Application.ExecutablePath);
             _controller.State.AutostartAvailable = Admin.IsElevated();
             try { _controller.State.AutostartOn = _autostart.IsEnabled(); }
             catch { _controller.State.AutostartOn = false; }
-            if (_controller.State.AutostartAvailable)
-            {
-                try { _autostart.RefreshPath(); }
-                catch { }
-            }
 
             _killSwitch = new KillSwitch(
                 new WfpEngine(),
                 BuildKillSwitchPlan,
                 Log.Error);
             _proxyBridge = new ProxyBridge();
-
-            if (settings.KillSwitch && _controller.State.KillSwitchAvailable)
+            _proxyBridge.SetTunnelCheck(delegate
             {
-                if (_killSwitch.Enable())
-                    _controller.State.KillSwitchOn = true;
-                else
-                    _controller.State.KillSwitchOn = false;
+                return !_killSwitch.IsOn || Adapters.TunnelLuid().HasValue;
+            });
+            _systemProxy = new SystemProxy(new RegistryStore());
+
+            if (LegacyOwnsSystemProxy())
+            {
+                settings.Proxy.Enabled = false;
+                settings.SystemProxyOwned = false;
+                Log.Error("Старая IP Tray управляет системным прокси; новая версия не будет его менять, пока старая запущена");
             }
+
+            _coordinator = new AppCoordinator(
+                settings,
+                SaveSettings,
+                new KillSwitchService(_killSwitch),
+                new ProxyService(_proxyBridge),
+                new SystemProxyService(_systemProxy, settings, SaveSettings),
+                new TimeZoneService(_timezone),
+                new AutostartService(_autostart),
+                delegate { return Adapters.TunnelLuid().HasValue; });
+            _coordinator.Start();
+
+            _controller.State.KillSwitchOn = _killSwitch.IsOn;
+            _controller.State.ProxyConfigured = settings.Proxy.Host.Length > 0 && settings.Proxy.Port > 0;
+            _controller.State.LocalPort = settings.Proxy.LocalPort;
+            _controller.State.ProxyEnabled = settings.Proxy.Enabled && _proxyBridge.Running;
+            _controller.State.ProxyRunning = _proxyBridge.Running;
+            _controller.State.ProxyError = _proxyBridge.LastError ?? "";
+            _controller.State.TimezoneOn = settings.Timezone.Enabled;
+            _controller.State.ZoneReal = _timezone.RealIana() ?? "";
 
             _controller.Start();
 
@@ -204,12 +232,12 @@ namespace IPTray
             if (!_controller.State.KillSwitchAvailable)
                 return;
 
-            if (_killSwitch.IsOn)
-                _killSwitch.Disable();
-            else
-                _killSwitch.Enable();
-
-            _controller.State.KillSwitchOn = _killSwitch.IsOn;
+            bool on = _coordinator.ToggleKillSwitch();
+            _controller.State.KillSwitchOn = on;
+            _controller.State.ProxyEnabled = _settings.Proxy.Enabled && _proxyBridge.Running;
+            _controller.State.ProxyRunning = _proxyBridge.Running;
+            if (!string.IsNullOrEmpty(_proxyBridge.LastError))
+                _controller.State.ProxyError = _proxyBridge.LastError;
             if (!string.IsNullOrEmpty(_killSwitch.LastError))
                 Log.Error("Kill switch: " + _killSwitch.LastError);
             _panel.Update(_controller.State);
@@ -251,49 +279,57 @@ namespace IPTray
         private void OnProxySave(ProxyConfig config, bool enabled)
         {
             config.Enabled = enabled;
-            _settings.Proxy = config.ToSettings();
-            _settings.Proxy.Enabled = enabled;
-            SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
-
             _controller.State.ProxyConfigured = config.IsConfigured();
             _controller.State.LocalPort = config.LocalPort;
             _controller.State.ProxyError = "";
 
             if (enabled)
             {
-                if (_proxyBridge.Running)
-                    _proxyBridge.Stop();
-                try
+                if (LegacyOwnsSystemProxy())
                 {
-                    _proxyBridge.Start(config);
+                    _controller.State.ProxyEnabled = false;
+                    _controller.State.ProxyRunning = false;
+                    _controller.State.ProxyError = "Старая IP Tray управляет системным прокси. Закройте её.";
+                    if (_proxyForm != null)
+                    {
+                        _proxyForm.ShowTestResult(false, _controller.State.ProxyError);
+                        _proxyForm.SetEnabledState(false);
+                    }
+                    _panel.Update(_controller.State);
+                    return;
+                }
+
+                if (!_coordinator.StartProxy(config))
+                {
+                    _controller.State.ProxyEnabled = false;
+                    _controller.State.ProxyRunning = false;
+                    _controller.State.ProxyError = !string.IsNullOrEmpty(_proxyBridge.LastError)
+                        ? _proxyBridge.LastError
+                        : "Не удалось включить прокси";
+                    if (_proxyForm != null)
+                    {
+                        _proxyForm.ShowTestResult(false, _controller.State.ProxyError);
+                        _proxyForm.SetEnabledState(false);
+                    }
+                }
+                else
+                {
                     _controller.State.ProxyEnabled = true;
                     _controller.State.ProxyRunning = true;
                     if (_proxyForm != null)
                         _proxyForm.ShowTestResult(true, "Мост запущен на 127.0.0.1:" + _proxyBridge.Port);
                 }
-                catch (Exception ex)
-                {
-                    _settings.Proxy.Enabled = false;
-                    SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
-                    _controller.State.ProxyEnabled = false;
-                    _controller.State.ProxyRunning = false;
-                    _controller.State.ProxyError = ex.Message;
-                    if (_proxyForm != null)
-                    {
-                        _proxyForm.ShowTestResult(false, ex.Message);
-                        _proxyForm.SetEnabledState(false);
-                    }
-                }
             }
             else
             {
-                _proxyBridge.Stop();
+                _coordinator.StopProxy();
                 _controller.State.ProxyEnabled = false;
                 _controller.State.ProxyRunning = false;
                 if (_proxyForm != null)
                     _proxyForm.ShowTestResult(true, "Мост выключен");
             }
 
+            _controller.State.LocalPort = _settings.Proxy.LocalPort;
             _panel.Update(_controller.State);
         }
 
@@ -332,7 +368,7 @@ namespace IPTray
         {
             try
             {
-                _timezone.Apply(info.TimeZone);
+                _coordinator.OnIpUpdated(info);
             }
             catch (Exception ex)
             {
@@ -346,12 +382,7 @@ namespace IPTray
         {
             if (!_controller.State.AutostartAvailable)
                 return;
-            bool enabled = _autostart.IsEnabled();
-            if (enabled)
-                _autostart.Disable();
-            else
-                _autostart.Enable();
-            _controller.State.AutostartOn = _autostart.IsEnabled();
+            _controller.State.AutostartOn = _coordinator.ToggleAutostart();
             _panel.Update(_controller.State);
         }
 
@@ -360,18 +391,9 @@ namespace IPTray
             if (!_controller.State.TimezoneAvailable)
                 return;
             bool enabled = !_settings.Timezone.Enabled;
-            try
-            {
-                _timezone.SetEnabled(enabled);
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Не удалось переключить часовой пояс", ex);
-                return;
-            }
-            _controller.State.TimezoneOn = enabled;
+            _controller.State.TimezoneOn = _coordinator.SetTimezone(enabled);
             if (enabled && _controller.State.Ip != null)
-                _timezone.Apply(_controller.State.Ip.TimeZone);
+                _coordinator.OnIpUpdated(_controller.State.Ip);
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _panel.Render(_controller.State);
             if (_proxyForm != null)
@@ -386,29 +408,34 @@ namespace IPTray
                     _proxyForm.SetTimezoneState(false);
                 return;
             }
-            try
-            {
-                _timezone.SetEnabled(enabled);
-            }
-            catch (Exception ex)
-            {
-                Log.Error("Не удалось переключить часовой пояс", ex);
-                if (_proxyForm != null)
-                    _proxyForm.SetTimezoneState(!enabled);
-                return;
-            }
-            _controller.State.TimezoneOn = enabled;
+            _controller.State.TimezoneOn = _coordinator.SetTimezone(enabled);
             if (enabled && _controller.State.Ip != null)
-                _timezone.Apply(_controller.State.Ip.TimeZone);
+                _coordinator.OnIpUpdated(_controller.State.Ip);
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _panel.Render(_controller.State);
         }
 
+        private bool LegacyOwnsSystemProxy()
+        {
+            try
+            {
+                string path = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "IPTray", "settings.json");
+                if (!File.Exists(path))
+                    return false;
+                AppSettings legacy = SettingsStore.Load(path);
+                return legacy.SystemProxyOwned;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private void ExitApplication()
         {
-            _killSwitch.Disable();
-            _timezone.Restore();
-            _proxyBridge.Stop();
+            _coordinator.Shutdown();
             if (_proxyForm != null)
             {
                 _proxyForm.Close();
@@ -431,12 +458,8 @@ namespace IPTray
 
         protected override void ExitThreadCore()
         {
-            if (_killSwitch != null)
-                _killSwitch.Disable();
-            if (_timezone != null)
-                _timezone.Restore();
-            if (_proxyBridge != null)
-                _proxyBridge.Stop();
+            if (_coordinator != null)
+                _coordinator.Shutdown();
             if (_proxyForm != null)
             {
                 _proxyForm.Close();

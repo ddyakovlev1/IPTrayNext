@@ -492,6 +492,56 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Coordinator_Startup_RecoversThenStarts()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls);
+            c.Start();
+            Assert.Equal("tz-recover", calls[0]);
+            Assert.Equal("sysproxy-recover", calls[1]);
+        }
+
+        [Test]
+        public static void Coordinator_ProxyEnable_StartsBridgeThenSystemProxy()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls);
+            Assert.True(c.StartProxy());
+            Assert.True(calls.IndexOf("bridge-start") >= 0);
+            Assert.True(calls.IndexOf("sysproxy-apply") > calls.IndexOf("bridge-start"));
+        }
+
+        [Test]
+        public static void Coordinator_ProxyFailure_RollsBack()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls, true);
+            Assert.True(!c.StartProxy());
+            Assert.True(!c.ProxyEnabled);
+            Assert.True(!c.ProxyRunning);
+        }
+
+        [Test]
+        public static void Coordinator_Shutdown_RestoresInOrder()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls);
+            c.StartProxy();
+            c.Shutdown();
+            Assert.True(calls.Contains("sysproxy-restore"));
+            Assert.True(calls.IndexOf("sysproxy-restore") < calls.IndexOf("tz-restore"));
+        }
+
+        [Test]
+        public static void Coordinator_KillSwitchFailure_StaysOff()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator c = Fakes.Make(calls, false, true);
+            c.ToggleKillSwitch();
+            Assert.True(!c.KillSwitchOn);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -624,6 +674,170 @@ namespace IPTray.Tests
             int read = stream.Read(buffer, 0, buffer.Length);
             return Encoding.ASCII.GetString(buffer, 0, read);
         }
+    }
+
+    internal static class Fakes
+    {
+        public static AppCoordinator Make(List<string> calls, bool failProxy = false, bool failKill = false)
+        {
+            AppSettings settings = new AppSettings();
+            settings.Proxy.Host = "example.com";
+            settings.Proxy.Port = 1080;
+            settings.Proxy.LocalPort = 18080;
+            return new AppCoordinator(
+                settings,
+                delegate { },
+                new FakeKillSwitchService(calls, failKill),
+                new FakeProxyService(calls, failProxy),
+                new FakeSystemProxyService(calls),
+                new FakeTimeZoneService(calls),
+                new FakeAutostartService(calls),
+                delegate { return true; });
+        }
+    }
+
+    internal sealed class FakeKillSwitchService : IKillSwitchService
+    {
+        private readonly List<string> _calls;
+        private readonly bool _fail;
+        private bool _on;
+
+        public FakeKillSwitchService(List<string> calls, bool fail)
+        {
+            _calls = calls;
+            _fail = fail;
+        }
+
+        public bool IsOn { get { return _on; } }
+        public bool Available { get { return true; } }
+        public string LastError { get { return _fail ? "failed" : null; } }
+
+        public bool Enable()
+        {
+            _calls.Add("ks-enable");
+            _on = !_fail;
+            return _on;
+        }
+
+        public void Disable()
+        {
+            _calls.Add("ks-disable");
+            _on = false;
+        }
+
+        public void Refresh() { }
+    }
+
+    internal sealed class FakeProxyService : IProxyService
+    {
+        private readonly List<string> _calls;
+        private readonly bool _fail;
+        private bool _running;
+
+        public FakeProxyService(List<string> calls, bool fail)
+        {
+            _calls = calls;
+            _fail = fail;
+        }
+
+        public bool Running { get { return _running; } }
+
+        public bool Start(ProxyConfig config)
+        {
+            _calls.Add("bridge-start");
+            if (_fail)
+                return false;
+            _running = true;
+            return true;
+        }
+
+        public void Stop()
+        {
+            _calls.Add("bridge-stop");
+            _running = false;
+        }
+
+        public ProxyStatus Status()
+        {
+            ProxyStatus status = new ProxyStatus();
+            status.Configured = true;
+            status.Enabled = true;
+            status.Running = _running;
+            status.LocalPort = 18080;
+            return status;
+        }
+    }
+
+    internal sealed class FakeSystemProxyService : ISystemProxyService
+    {
+        private readonly List<string> _calls;
+        private SystemProxyBackup _backup = new SystemProxyBackup();
+        private bool _owned;
+
+        public FakeSystemProxyService(List<string> calls)
+        {
+            _calls = calls;
+        }
+
+        public SystemProxyBackup Backup { get { return _backup; } }
+        public bool Owned { get { return _owned; } }
+
+        public bool Apply(int port)
+        {
+            _calls.Add("sysproxy-apply");
+            _owned = true;
+            return true;
+        }
+
+        public void Restore()
+        {
+            _calls.Add("sysproxy-restore");
+            _owned = false;
+        }
+
+        public void Recover()
+        {
+            _calls.Add("sysproxy-recover");
+            _owned = false;
+        }
+    }
+
+    internal sealed class FakeTimeZoneService : ITimeZoneService
+    {
+        private readonly List<string> _calls;
+        private bool _enabled;
+
+        public FakeTimeZoneService(List<string> calls)
+        {
+            _calls = calls;
+        }
+
+        public bool Enabled { get { return _enabled; } }
+
+        public void SetEnabled(bool enabled)
+        {
+            _calls.Add("tz-set");
+            _enabled = enabled;
+        }
+
+        public void Recover() { _calls.Add("tz-recover"); }
+        public void Apply(string iana) { _calls.Add("tz-apply"); }
+        public void Restore() { _calls.Add("tz-restore"); }
+    }
+
+    internal sealed class FakeAutostartService : IAutostartService
+    {
+        private readonly List<string> _calls;
+
+        public FakeAutostartService(List<string> calls)
+        {
+            _calls = calls;
+        }
+
+        public bool IsEnabled() { return false; }
+        public bool Enable() { _calls.Add("autostart-enable"); return true; }
+        public bool Disable() { _calls.Add("autostart-disable"); return true; }
+        public void RefreshPath() { _calls.Add("autostart-refresh"); }
     }
 
     internal sealed class FakeRunner : IProcessRunner

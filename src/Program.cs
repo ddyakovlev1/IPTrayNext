@@ -48,7 +48,7 @@ namespace IPTray
             {
                 if (guard == null)
                     return;
-                Application.Run(new AppContext(settings));
+                Application.Run(new AppContext(settings, HasArg(args, "--show-panel")));
             }
         }
 

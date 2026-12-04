@@ -174,6 +174,41 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void AppController_RefreshAll_SetsIpAndPing()
+        {
+            FakeIpClient ip = new FakeIpClient(new IpInfo { Ip = "1.2.3.4", Country = "США", CountryCode = "US", City = "Нью-Йорк" });
+            FakePing ping = new FakePing(24);
+            AppController c = new AppController(ip, ping, new FakePanel(), new FakeTray(), delegate { return null; });
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            Assert.Equal("1.2.3.4", c.State.Ip.Ip);
+            Assert.Equal(24.0, c.State.Ping ?? -1.0);
+        }
+
+        [Test]
+        public static void AppController_RefreshPing_DoesNotFetchIp()
+        {
+            FakeIpClient ip = new FakeIpClient(new IpInfo { Ip = "1.2.3.4" });
+            FakePing ping = new FakePing(24);
+            AppController c = new AppController(ip, ping, new FakePanel(), new FakeTray(), delegate { return null; });
+            c.RefreshPing();
+            c.WaitForIdle(2000);
+            Assert.Equal(1, ping.Calls);
+            Assert.Equal(0, ip.Calls);
+        }
+
+        [Test]
+        public static void AppController_IpError_KeepsRetryState()
+        {
+            FakeIpClient ip = new FakeIpClient(new GeoException("нет сети"));
+            AppController c = new AppController(ip, new FakePing(null), new FakePanel(), new FakeTray(), delegate { return null; });
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            Assert.True(c.State.IpError.Length > 0);
+            Assert.True(c.State.Ping == null);
+        }
+
+        [Test]
         public static void Switch_Toggle_RaisesOnce()
         {
             using (Switch s = new Switch())
@@ -229,5 +264,49 @@ namespace IPTray.Tests
             Assert.Equal(1.0, Motion.EaseOut(1));
             Assert.True(Motion.EaseOut(0.5) > 0.5);
         }
+    }
+
+    internal sealed class FakeIpClient : IIpClient
+    {
+        public int Calls;
+        private readonly IpInfo _info;
+        private readonly Exception _error;
+
+        public FakeIpClient(IpInfo info) { _info = info; }
+        public FakeIpClient(Exception error) { _error = error; }
+
+        public IpInfo Fetch(string proxyUrl)
+        {
+            Calls++;
+            if (_error != null)
+                throw _error;
+            return _info;
+        }
+    }
+
+    internal sealed class FakePing : IPingService
+    {
+        public int Calls;
+        private readonly double? _value;
+
+        public FakePing(double? value) { _value = value; }
+
+        public double? Measure()
+        {
+            Calls++;
+            return _value;
+        }
+    }
+
+    internal sealed class FakePanel : IPanelSink
+    {
+        public int Renders;
+        public void Render(AppState state) { Renders++; }
+    }
+
+    internal sealed class FakeTray : ITraySink
+    {
+        public void SetIcon(Icon icon) { }
+        public void SetTooltip(string text) { }
     }
 }

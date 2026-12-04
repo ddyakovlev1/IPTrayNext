@@ -10,7 +10,7 @@ using SwitchControl = IPTray.UI.Controls.Switch;
 
 namespace IPTray.UI
 {
-    public class PanelForm : Form
+    public class PanelForm : Form, IPanelSink
     {
         private sealed class Card : Panel
         {
@@ -337,6 +337,16 @@ namespace IPTray.UI
             if (x < area.Left + S(8)) x = area.Left + S(8);
             if (y < area.Top + S(8)) y = area.Top + S(8);
             Location = new Point(x, y);
+        }
+
+        public void Render(AppState state)
+        {
+            if (InvokeRequired)
+            {
+                BeginInvoke(new Action<AppState>(Update), state);
+                return;
+            }
+            Update(state);
         }
 
         public void Update(AppState state)

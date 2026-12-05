@@ -244,6 +244,36 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void PanelForm_RefreshButton_RaisesRefreshAllOnce()
+        {
+            using (PanelForm form = new PanelForm())
+            {
+                int count = 0;
+                form.RefreshAll += delegate { count++; };
+                ApricotButton button = (ApricotButton)typeof(PanelForm)
+                    .GetField("_refresh", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                typeof(ApricotButton)
+                    .GetMethod("OnClick", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(button, new object[] { EventArgs.Empty });
+                Assert.Equal(1, count);
+            }
+        }
+
+        [Test]
+        public static void PanelForm_ShowDoesNotRaiseRefreshAll()
+        {
+            using (PanelForm form = new PanelForm())
+            {
+                int count = 0;
+                form.RefreshAll += delegate { count++; };
+                form.ShowPanel();
+                form.HidePanel();
+                Assert.Equal(0, count);
+            }
+        }
+
+        [Test]
         public static void Wfp_StructSizes_MatchWindows()
         {
             Assert.Equal(200, WfpLayout.FilterSize);

@@ -67,7 +67,6 @@ namespace IPTray
                 if (!_panel.Visible)
                     _lastPanelHide = DateTime.Now;
             };
-            _panel.RefreshPing += delegate { _controller.RefreshPing(); };
             _panel.RefreshAll += delegate { _controller.RefreshAll(); };
             _panel.ToggleKillSwitch += delegate { ToggleKillSwitch(); };
             _panel.ToggleProxy += delegate { ToggleProxy(); };
@@ -175,7 +174,6 @@ namespace IPTray
             }
             else if (showPanel)
             {
-                _controller.RefreshAll();
                 _panel.ShowPanel();
             }
         }
@@ -198,7 +196,6 @@ namespace IPTray
             if ((DateTime.Now - _lastPanelHide).TotalMilliseconds < 350)
                 return;
 
-            _controller.RefreshAll();
             _panel.ShowPanel();
         }
 
@@ -223,10 +220,7 @@ namespace IPTray
             {
                 case MenuAction.Show:
                     if (!_panel.Visible)
-                    {
-                        _controller.RefreshAll();
                         _panel.ShowPanel();
-                    }
                     break;
                 case MenuAction.ToggleKillSwitch:
                     ToggleKillSwitch();
@@ -391,9 +385,9 @@ namespace IPTray
                 RefreshGeo();
             _controller.State.LocalPort = _settings.Proxy.LocalPort;
             _panel.Update(_controller.State);
-            // The exit IP changes when the bridge toggles: re-read it through
-            // the bridge right away instead of waiting for the 10-minute poll.
-            _controller.RefreshIpOnly();
+            // A proxy change changes the exit IP and flag: re-read both once,
+            // even though background refreshes are otherwise off.
+            _controller.RefreshAll();
             return true;
         }
 

@@ -144,7 +144,6 @@ namespace IPTray.UI
         public event Action ToggleProxy;
         public event Action OpenProxy;
         public event Action ToggleTimezone;
-        public event Action RefreshPing;
         public event Action RefreshAll;
 
         public PanelForm()
@@ -259,7 +258,7 @@ namespace IPTray.UI
             _refresh.Text = "Обновить";
             _refresh.Icon = LucideIcon.RefreshCw;
             _refresh.SetBounds(S(16), S(428), S(328), S(34));
-            _refresh.Click += delegate { if (RefreshPing != null) RefreshPing(); };
+            _refresh.Click += delegate { if (RefreshAll != null) RefreshAll(); };
             Controls.Add(_refresh);
 
             _clock.Interval = 1000;
@@ -438,9 +437,10 @@ namespace IPTray.UI
             _tzTitle.ForeColor = state.TimezoneAvailable ? Tokens.Ink : Tokens.Ink3;
             UpdateZones();
 
-            _refresh.Enabled = !state.PingLoading;
-            _refresh.Spinning = state.PingLoading;
-            _refresh.Text = state.PingLoading ? "Обновляю…" : "Обновить";
+            bool refreshing = state.IpLoading || state.PingLoading;
+            _refresh.Enabled = !refreshing;
+            _refresh.Spinning = refreshing;
+            _refresh.Text = refreshing ? "Обновляю…" : "Обновить";
             _refresh.Invalidate();
 
             _updating = false;

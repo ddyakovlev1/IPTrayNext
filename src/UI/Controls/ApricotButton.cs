@@ -18,6 +18,7 @@ namespace IPTray.UI.Controls
         public bool Plain { get; set; }
         public LucideIcon? Icon { get; set; }
         public ContentAlignment TextAlign { get; set; }
+        public int TextInset { get; set; }
 
         public bool Spinning
         {
@@ -52,6 +53,7 @@ namespace IPTray.UI.Controls
             BackColor = Tokens.Bg;
             ForeColor = Tokens.Ink;
             TextAlign = ContentAlignment.MiddleCenter;
+            TextInset = -1;
             _hover = new AnimatedFloat(this, 0f);
             _press = new AnimatedFloat(this, 0f);
             _spinTimer.Interval = 16;
@@ -181,7 +183,7 @@ namespace IPTray.UI.Controls
             float iconSize = 16f * k;
             float iconW = Icon.HasValue ? iconSize : 0f;
             float gap = Icon.HasValue ? Tokens.Space2 * k : 0f;
-            float pad = (Plain ? Tokens.Space2 : Tokens.Space4) * k;
+            float pad = (TextInset >= 0 ? TextInset : (Plain ? Tokens.Space2 : Tokens.Space4)) * k;
             TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
                                     TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
 

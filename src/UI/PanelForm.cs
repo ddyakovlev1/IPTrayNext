@@ -223,7 +223,8 @@ namespace IPTray.UI
             _proxyLink.TextAlign = ContentAlignment.MiddleLeft;
             _proxyLink.Font = Theme.Px(12f, FontWeight.Medium);
             _proxyLink.Text = "Настроить";
-            _proxyLink.SetBounds(S(8), S(98), S(160), S(20));
+            _proxyLink.TextInset = 0;
+            _proxyLink.SetBounds(S(16), S(98), S(160), S(20));
             _proxyLink.Click += delegate { if (OpenProxy != null) OpenProxy(); };
             _accessCard.Controls.Add(_proxyLink);
             _proxySwitch = new SwitchControl();
@@ -235,7 +236,7 @@ namespace IPTray.UI
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2, ContentAlignment.MiddleLeft);
 
             _timeCard = new Card();
-            _timeCard.SetBounds(S(16), S(314), S(328), S(90));
+            _timeCard.SetBounds(S(16), S(314), S(328), S(94));
             Controls.Add(_timeCard);
 
             _tzTitle = AddCardLabel(_timeCard, "Пояс по IP", S(16), S(10), S(236), S(20),
@@ -245,14 +246,14 @@ namespace IPTray.UI
             _tzSwitch.Toggled += delegate { if (!_updating && ToggleTimezone != null) ToggleTimezone(); };
             _timeCard.Controls.Add(_tzSwitch);
 
-            _tzIpCaption = AddCardLabel(_timeCard, "IP", S(16), S(38), S(60), S(18),
+            _tzIpCaption = AddCardLabel(_timeCard, "IP", S(16), S(44), S(60), S(18),
                 Theme.Px(12f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
-            _tzIpValue = AddCardLabel(_timeCard, "—", S(80), S(38), S(232), S(18),
+            _tzIpValue = AddCardLabel(_timeCard, "—", S(80), S(44), S(232), S(18),
                 Theme.MonoPx(12f, FontWeight.Regular), Tokens.Ink, ContentAlignment.MiddleRight);
             _tzIpValue.AutoEllipsis = true;
-            _tzRealCaption = AddCardLabel(_timeCard, "Машина", S(16), S(58), S(60), S(18),
+            _tzRealCaption = AddCardLabel(_timeCard, "Машина", S(16), S(64), S(60), S(18),
                 Theme.Px(12f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
-            _tzRealValue = AddCardLabel(_timeCard, "—", S(80), S(58), S(232), S(18),
+            _tzRealValue = AddCardLabel(_timeCard, "—", S(80), S(64), S(232), S(18),
                 Theme.MonoPx(12f, FontWeight.Regular), Tokens.Ink, ContentAlignment.MiddleRight);
             _tzRealValue.AutoEllipsis = true;
 

@@ -20,7 +20,6 @@ namespace IPTray.UI
         private readonly ProxyFormModel _model;
         private readonly Func<ProxyStatus> _statusProvider;
         private readonly Label _headerTitle;
-        private readonly Label _headerSub;
         private readonly Switch _master;
         private readonly IconButton _close;
         private readonly Label _serverCaption;
@@ -82,7 +81,7 @@ namespace IPTray.UI
             DoubleBuffered = true;
             KeyPreview = true;
             Font = Theme.Px(15f, FontWeight.Regular);
-            ClientSize = new Size(S(480), S(860));
+            ClientSize = new Size(S(480), S(836));
             Text = "IP Tray — Прокси";
             // 150–200% DPI makes the fixed height taller than a 1080p screen;
             // cap to the work area and let the form scroll instead of hiding
@@ -94,8 +93,6 @@ namespace IPTray.UI
 
             _headerTitle = AddLabel(this, "Прокси", S(16), S(14), S(220), S(26),
                 Theme.Px(20f, FontWeight.Semibold), Tokens.Ink);
-            _headerSub = AddLabel(this, "Приложения ходят через прокси даже при kill switch",
-                S(16), S(42), S(350), S(20), Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
             _master = new Switch();
             _master.SetBounds(S(374), S(16), S(44), S(26));
@@ -110,10 +107,10 @@ namespace IPTray.UI
             _close.Click += delegate { CloseRequested(); };
             Controls.Add(_close);
 
-            _serverCaption = AddLabel(this, "СЕРВЕР", S(16), S(74), S(200), S(16),
+            _serverCaption = AddLabel(this, "СЕРВЕР", S(16), S(50), S(200), S(16),
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
             _serverCard = new Card();
-            _serverCard.SetBounds(S(16), S(98), S(448), S(296));
+            _serverCard.SetBounds(S(16), S(74), S(448), S(296));
             Controls.Add(_serverCard);
 
             _type = new SegmentedControl();
@@ -168,10 +165,10 @@ namespace IPTray.UI
             _passwordToggle.Click += delegate { TogglePassword(); };
             _serverCard.Controls.Add(_passwordToggle);
 
-            _routingCaption = AddLabel(this, "МАРШРУТИЗАЦИЯ", S(16), S(418), S(240), S(16),
+            _routingCaption = AddLabel(this, "МАРШРУТИЗАЦИЯ", S(16), S(394), S(240), S(16),
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
             _routingCard = new Card();
-            _routingCard.SetBounds(S(16), S(442), S(448), S(134));
+            _routingCard.SetBounds(S(16), S(418), S(448), S(134));
             Controls.Add(_routingCard);
 
             _ignoreTitle = AddLabel(_routingCard, "Игнорировать российские IP", S(16), S(12), S(300), S(20),
@@ -201,10 +198,10 @@ namespace IPTray.UI
             _timezoneSub = AddLabel(_routingCard, "Системный пояс следует за выходным IP.",
                 S(16), S(104), S(416), S(18), Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
-            _localCaption = AddLabel(this, "ЛОКАЛЬНЫЙ ВХОД", S(16), S(600), S(240), S(16),
+            _localCaption = AddLabel(this, "ЛОКАЛЬНЫЙ ВХОД", S(16), S(576), S(240), S(16),
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
             _localCard = new Card();
-            _localCard.SetBounds(S(16), S(624), S(448), S(130));
+            _localCard.SetBounds(S(16), S(600), S(448), S(130));
             Controls.Add(_localCard);
 
             _localUrl = AddLabel(_localCard, "http://127.0.0.1:18080", S(16), S(12), S(360), S(20),
@@ -228,37 +225,34 @@ namespace IPTray.UI
 
             _test = new ApricotButton();
             _test.Text = "Проверить";
-            _test.SetBounds(S(16), S(778), S(120), S(34));
+            _test.SetBounds(S(16), S(754), S(120), S(34));
             _test.Click += delegate { TestClicked(); };
             Controls.Add(_test);
 
             _testStatus = new StatusLine();
-            _testStatus.SetBounds(S(148), S(778), S(316), S(34));
+            _testStatus.SetBounds(S(148), S(754), S(316), S(34));
             Controls.Add(_testStatus);
 
             _status = new StatusLine();
             _status.Line = "Мост выключен";
-            _status.SetBounds(S(16), S(820), S(230), S(20));
+            _status.SetBounds(S(16), S(796), S(230), S(20));
             Controls.Add(_status);
             _closeButton = new ApricotButton();
             _closeButton.Text = "Закрыть";
-            _closeButton.SetBounds(S(252), S(812), S(100), S(34));
+            _closeButton.SetBounds(S(252), S(788), S(100), S(34));
             _closeButton.Click += delegate { CloseRequested(); };
             Controls.Add(_closeButton);
 
             _save = new ApricotButton();
             _save.Text = "Сохранить";
             _save.Primary = true;
-            _save.SetBounds(S(364), S(812), S(100), S(34));
+            _save.SetBounds(S(364), S(788), S(100), S(34));
             _save.Click += delegate { SaveClicked(); };
             Controls.Add(_save);
 
             _headerTitle.MouseDown += DragDown;
             _headerTitle.MouseMove += DragMove;
             _headerTitle.MouseUp += DragUp;
-            _headerSub.MouseDown += DragDown;
-            _headerSub.MouseMove += DragMove;
-            _headerSub.MouseUp += DragUp;
 
             _type.SelectedIndexChanged += delegate { SyncModel(); UpdateSaveState(); };
 

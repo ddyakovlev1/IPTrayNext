@@ -178,10 +178,10 @@ namespace IPTray.UI.Controls
             if (_box == null)
                 return;
             float k = DeviceDpi / 96f;
-            int top = (int)Math.Round(20f * k + (34f * k - _box.PreferredHeight) / 2f);
+            int top = (int)Math.Round(22f * k + (34f * k - _box.PreferredHeight) / 2f);
             _box.SetBounds((int)Math.Round(18f * k), top,
                 Math.Max(10, Width - (int)Math.Round(36f * k)), _box.PreferredHeight);
-            _placeholderLabel.SetBounds((int)Math.Round(18f * k), (int)Math.Round(20f * k),
+            _placeholderLabel.SetBounds((int)Math.Round(18f * k), (int)Math.Round(22f * k),
                 Math.Max(10, Width - (int)Math.Round(36f * k)), (int)Math.Round(34f * k));
         }
 
@@ -201,7 +201,7 @@ namespace IPTray.UI.Controls
                     TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
             }
 
-            RectangleF field = new RectangleF(0.5f, 20.5f * k, Width - 1f, 33f * k);
+            RectangleF field = new RectangleF(0.5f, 22.5f * k, Width - 1f, 33f * k);
             Color fieldFill = Enabled ? Tokens.Surface2 : Theme.Disabled(Tokens.Surface2, parent);
             using (GraphicsPath path = Theme.RoundRect(field, Tokens.RadiusMd * k))
             using (SolidBrush brush = new SolidBrush(fieldFill))
@@ -218,7 +218,7 @@ namespace IPTray.UI.Controls
             if (error || _focus.Value > 0.02f)
             {
                 using (GraphicsPath path = Theme.RoundRect(
-                    new RectangleF(1.5f * k, 21.5f * k, Width - 3f * k, 31f * k), Tokens.RadiusMd * k - k))
+                    new RectangleF(1.5f * k, 23.5f * k, Width - 3f * k, 31f * k), Tokens.RadiusMd * k - k))
                 using (Pen pen = new Pen(border, error ? Math.Max(1f, k) : Math.Max(0.1f, _focus.Value * k)))
                     g.DrawPath(pen, path);
             }
@@ -226,7 +226,7 @@ namespace IPTray.UI.Controls
             if (error)
             {
                 TextRenderer.DrawText(g, _errorText, Theme.Px(12f, FontWeight.Regular),
-                    new Rectangle(0, (int)Math.Round(56f * k), Width, (int)Math.Round(16f * k)), Tokens.Danger,
+                    new Rectangle(0, (int)Math.Round(57f * k), Width, (int)Math.Round(15f * k)), Tokens.Danger,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
                     TextFormatFlags.NoPrefix);

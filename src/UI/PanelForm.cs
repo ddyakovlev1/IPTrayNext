@@ -48,6 +48,8 @@ namespace IPTray.UI
                     {
                         GraphicsState state = g.Save();
                         g.SetClip(path);
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                         float scale = Math.Min((Width - 2f) / _image.Width, (Height - 2f) / _image.Height);
                         int w = Math.Max(1, (int)Math.Round(_image.Width * scale));
                         int h = Math.Max(1, (int)Math.Round(_image.Height * scale));
@@ -167,9 +169,9 @@ namespace IPTray.UI
 
             _caption = AddLabel("ВНЕШНИЙ IP", S(16), S(14), S(220), S(16),
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2, ContentAlignment.MiddleLeft);
-            _ip = AddLabel("Получаю IP…", S(16), S(30), S(250), S(30),
+            _ip = AddLabel("Получаю IP…", S(16), S(30), S(220), S(30),
                 Theme.Px(20f, FontWeight.Semibold), Tokens.Ink, ContentAlignment.MiddleLeft);
-            _location = AddLabel("", S(16), S(60), S(250), S(20),
+            _location = AddLabel("", S(16), S(60), S(220), S(20),
                 Theme.Px(13f, FontWeight.Regular), Tokens.Ink2, ContentAlignment.MiddleLeft);
             _location.AutoEllipsis = true;
             _location.Cursor = Cursors.Hand;
@@ -180,11 +182,11 @@ namespace IPTray.UI
             };
 
             _ping = new PingLine();
-            _ping.SetBounds(S(16), S(82), S(268), S(18));
+            _ping.SetBounds(S(16), S(88), S(220), S(18));
             Controls.Add(_ping);
 
             _flag = new FlagBox();
-            _flag.SetBounds(S(296), S(16), S(48), S(34));
+            _flag.SetBounds(S(248), S(16), S(96), S(68));
             Controls.Add(_flag);
 
             _accessCaption = AddLabel("ДОСТУП", S(16), S(112), S(160), S(16),

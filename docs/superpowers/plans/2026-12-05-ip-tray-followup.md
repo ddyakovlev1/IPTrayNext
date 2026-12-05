@@ -1,5 +1,7 @@
 # IP Tray Next — follow-up fixes implementation plan
 
+Статус: выполнено.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Fix the six review remarks without changing Apricot elements that already match the design.

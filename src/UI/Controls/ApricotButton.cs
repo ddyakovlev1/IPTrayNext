@@ -13,6 +13,7 @@ namespace IPTray.UI.Controls
         private readonly Timer _spinTimer = new Timer();
         private readonly Stopwatch _spinClock = Stopwatch.StartNew();
         private bool _spinning;
+        private bool _pressed;
 
         public bool Primary { get; set; }
         public bool Plain { get; set; }
@@ -46,6 +47,9 @@ namespace IPTray.UI.Controls
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                      ControlStyles.Selectable, true);
+            // Click is raised explicitly from OnMouseUp so a press that starts
+            // outside the button cannot trigger it.
+            SetStyle(ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, false);
             Height = 34;
             TabStop = true;
             Cursor = Cursors.Hand;
@@ -69,29 +73,58 @@ namespace IPTray.UI.Controls
         protected override void OnMouseLeave(EventArgs e)
         {
             _hover.To(0f, Tokens.DurationHover);
-            _press.To(0f, Tokens.DurationHover);
+            if (!_pressed)
+                _press.To(0f, Tokens.DurationHover);
             base.OnMouseLeave(e);
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
         {
             Theme.NoteMouse();
-            _press.To(1f, Tokens.DurationHover);
+            if (e.Button == MouseButtons.Left && Enabled)
+            {
+                _pressed = true;
+                Capture = true;
+                if (CanFocus)
+                    Focus();
+                _press.To(1f, Tokens.DurationHover);
+            }
             base.OnMouseDown(e);
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            _press.To(0f, Tokens.DurationHover);
+            bool click = e.Button == MouseButtons.Left && _pressed &&
+                         Enabled && ClientRectangle.Contains(e.Location);
+            if (e.Button == MouseButtons.Left)
+            {
+                _pressed = false;
+                if (Capture)
+                    Capture = false;
+                _press.To(0f, Tokens.DurationHover);
+            }
             base.OnMouseUp(e);
-            if (e.Button == MouseButtons.Left && ClientRectangle.Contains(e.Location))
+            if (click)
                 OnClick(EventArgs.Empty);
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (!Capture)
+            {
+                _pressed = false;
+                _press.To(0f, Tokens.DurationHover);
+            }
+            base.OnMouseCaptureChanged(e);
         }
 
         protected override void OnEnabledChanged(EventArgs e)
         {
             if (!Enabled)
             {
+                _pressed = false;
+                if (Capture)
+                    Capture = false;
                 _hover.Set(0f);
                 _press.Set(0f);
             }

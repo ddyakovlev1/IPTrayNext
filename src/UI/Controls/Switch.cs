@@ -18,6 +18,7 @@ namespace IPTray.UI.Controls
         private double _startMs;
         private readonly Timer _timer = new Timer();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private bool _pressed;
 
         public event EventHandler Toggled;
 
@@ -97,11 +98,24 @@ namespace IPTray.UI.Controls
         protected override void OnMouseDown(MouseEventArgs e)
         {
             Theme.NoteMouse();
+            if (e.Button == MouseButtons.Left && Enabled)
+            {
+                _pressed = true;
+                Capture = true;
+                if (CanFocus)
+                    Focus();
+            }
             base.OnMouseDown(e);
         }
 
         protected override void OnEnabledChanged(EventArgs e)
         {
+            if (!Enabled)
+            {
+                _pressed = false;
+                if (Capture)
+                    Capture = false;
+            }
             Cursor = Enabled ? Cursors.Hand : Cursors.Default;
             Invalidate();
             base.OnEnabledChanged(e);
@@ -109,9 +123,24 @@ namespace IPTray.UI.Controls
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            base.OnMouseUp(e);
+            bool toggle = e.Button == MouseButtons.Left && _pressed &&
+                          Enabled && ClientRectangle.Contains(e.Location);
             if (e.Button == MouseButtons.Left)
+            {
+                _pressed = false;
+                if (Capture)
+                    Capture = false;
+            }
+            base.OnMouseUp(e);
+            if (toggle)
                 Toggle();
+        }
+
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (!Capture)
+                _pressed = false;
+            base.OnMouseCaptureChanged(e);
         }
 
         protected override bool IsInputKey(Keys keyData)

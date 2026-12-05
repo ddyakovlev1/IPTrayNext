@@ -50,7 +50,11 @@ namespace IPTray.UI
                         g.SetClip(path);
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        float scale = Math.Min((Width - 2f) / _image.Width, (Height - 2f) / _image.Height);
+                        g.CompositingQuality = CompositingQuality.HighQuality;
+                        // Fill the tile like object-fit: cover. FlagCDN images
+                        // have different aspect ratios; containing them left
+                        // visible empty strips for US/UK/etc.
+                        float scale = Math.Max((Width - 2f) / _image.Width, (Height - 2f) / _image.Height);
                         int w = Math.Max(1, (int)Math.Round(_image.Width * scale));
                         int h = Math.Max(1, (int)Math.Round(_image.Height * scale));
                         g.DrawImage(_image, (Width - w) / 2f, (Height - h) / 2f, w, h);

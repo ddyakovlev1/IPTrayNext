@@ -409,6 +409,7 @@ namespace IPTray.UI
             _model.MarkSaved();
             UpdateSaveState();
             SetStatus(_testStatus, "Сохранено", Tokens.Success, Tokens.Success);
+            TryClose();
         }
 
         private void TestClicked()

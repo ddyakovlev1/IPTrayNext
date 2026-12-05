@@ -66,7 +66,10 @@ namespace IPTray.UI
 
         public ProxyForm(ProxyConfig config, Func<ProxyStatus> statusProvider, bool timezoneEnabled)
         {
-            using (Graphics g = CreateGraphics())
+            // Do not create the form handle here: doing so makes WinForms
+            // ignore StartPosition.CenterScreen and fall back to the cascade
+            // location. The desktop DC gives the same system DPI.
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 _scale = g.DpiX / 96f;
 
             _statusProvider = statusProvider;
@@ -85,9 +88,9 @@ namespace IPTray.UI
             Text = "IP Tray — Прокси";
             // 150–200% DPI makes the fixed height taller than a 1080p screen;
             // cap to the work area and let the form scroll instead of hiding
-            // the footer.
-            AutoScroll = true;
+            // the footer. At 100% no scrollbar is needed.
             int maxHeight = Screen.FromPoint(Cursor.Position).WorkingArea.Height - S(24);
+            AutoScroll = ClientSize.Height > maxHeight;
             if (ClientSize.Height > maxHeight)
                 ClientSize = new Size(ClientSize.Width, maxHeight);
 
@@ -573,6 +576,17 @@ namespace IPTray.UI
             _closing = true;
             Close();
             return true;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            // StartPosition is applied before AutoScroll can add a scrollbar.
+            // Center again on the final outer size, before the form is visible.
+            Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            int x = area.Left + Math.Max(0, (area.Width - Width) / 2);
+            int y = area.Top + Math.Max(0, (area.Height - Height) / 2);
+            Location = new Point(x, y);
         }
 
         protected override void OnShown(EventArgs e)

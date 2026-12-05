@@ -30,7 +30,7 @@ namespace IPTray.UI
 
         private ConfirmDialog(string title, string message)
         {
-            using (Graphics g = CreateGraphics())
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 _scale = g.DpiX / 96f;
             Text = title;
             FormBorderStyle = FormBorderStyle.None;

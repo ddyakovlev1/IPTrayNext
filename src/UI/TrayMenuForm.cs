@@ -32,7 +32,7 @@ namespace IPTray.UI
         public TrayMenuForm(IReadOnlyList<MenuItemModel> items)
         {
             _items = items;
-            using (Graphics g = CreateGraphics())
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 _scale = g.DpiX / 96f;
             _font = Theme.Px(13f, FontWeight.Regular);
             _hoverAnim = new AnimatedFloat(this, 0f);

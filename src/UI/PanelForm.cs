@@ -154,7 +154,7 @@ namespace IPTray.UI
 
         public PanelForm()
         {
-            using (Graphics g = CreateGraphics())
+            using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                 _scale = g.DpiX / 96f;
 
             FormBorderStyle = FormBorderStyle.None;

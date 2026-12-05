@@ -204,7 +204,7 @@ namespace IPTray.Tests
         }
 
         [Test]
-        public static void AppController_IpError_KeepsRetryState()
+        public static void AppController_IpError_KeepsErrorState()
         {
             FakeIpClient ip = new FakeIpClient(new GeoException("нет сети"));
             AppController c = new AppController(ip, new FakePing(null), new FakePanel(), new FakeTray(), delegate { return null; });

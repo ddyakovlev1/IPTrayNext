@@ -51,10 +51,7 @@ namespace IPTray
 
         private int _ipGeneration;
         private int _pingGeneration;
-        private int _retryDelay = 30;
         private NetworkWatcher _watcher;
-        private Timer _ipTimer;
-        private Timer _retryTimer;
         private bool _stopped;
 
         public AppController(IIpClient ip, IPingService ping, IPanelSink panel, ITraySink tray, Func<string> proxyUrl)
@@ -64,7 +61,6 @@ namespace IPTray
             _panel = panel;
             _tray = tray;
             _proxyUrl = proxyUrl;
-            _retryTimer = new Timer(OnRetry, null, Timeout.Infinite, Timeout.Infinite);
         }
 
         public AppState State
@@ -82,7 +78,9 @@ namespace IPTray
             _watcher = new NetworkWatcher();
             _watcher.Changed += delegate { OnNetworkChanged(); };
             _watcher.Start();
-            _ipTimer = new Timer(delegate { RefreshIpOnly(); }, null, 600000, 600000);
+            // The first launch loads IP, flag and ping once. Later refreshes are
+            // user-driven, except for a proxy change (handled in AppContext).
+            RefreshAll();
         }
 
         public void RefreshAll()
@@ -122,7 +120,6 @@ namespace IPTray
 
         public void OnNetworkChanged()
         {
-            RefreshAll();
             EventHandler handler = NetworkChanged;
             if (handler != null)
                 handler(this, EventArgs.Empty);
@@ -181,14 +178,12 @@ namespace IPTray
                         _state.Ip = info;
                         _state.FlagPath = flag ?? "";
                         _state.IpError = "";
-                        ResetRetry();
                     }
                     else
                     {
                         _state.Ip = null;
                         _state.FlagPath = "";
                         _state.IpError = error.Message;
-                        ScheduleRetry();
                     }
                     _state.IpLoading = false;
                 }
@@ -251,26 +246,6 @@ namespace IPTray
             _tray.SetTooltip("IP Tray Next · " + info.Ip);
         }
 
-        private void ResetRetry()
-        {
-            _retryDelay = 30;
-            if (_retryTimer != null)
-                _retryTimer.Change(Timeout.Infinite, Timeout.Infinite);
-        }
-
-        private void ScheduleRetry()
-        {
-            if (_retryTimer == null)
-                return;
-            _retryTimer.Change(_retryDelay * 1000, Timeout.Infinite);
-            _retryDelay = Math.Min(_retryDelay * 2, 600);
-        }
-
-        private void OnRetry(object state)
-        {
-            RefreshIpOnly();
-        }
-
         private void Render()
         {
             _panel.Render(_state);
@@ -288,16 +263,6 @@ namespace IPTray
                 _watcher.Stop();
                 _watcher.Dispose();
                 _watcher = null;
-            }
-            if (_ipTimer != null)
-            {
-                _ipTimer.Dispose();
-                _ipTimer = null;
-            }
-            if (_retryTimer != null)
-            {
-                _retryTimer.Dispose();
-                _retryTimer = null;
             }
         }
     }

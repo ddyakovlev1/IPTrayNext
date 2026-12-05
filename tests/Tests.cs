@@ -215,6 +215,35 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void AppController_Start_RefreshesOnce()
+        {
+            FakeIpClient ip = new FakeIpClient(new IpInfo { Ip = "1.2.3.4" });
+            FakePing ping = new FakePing(24);
+            AppController c = new AppController(ip, ping, new FakePanel(), new FakeTray(), delegate { return null; });
+            c.Start();
+            c.WaitForIdle(2000);
+            Assert.Equal(1, ip.Calls);
+            Assert.Equal(1, ping.Calls);
+            c.Dispose();
+        }
+
+        [Test]
+        public static void AppController_NetworkChanged_DoesNotFetch()
+        {
+            FakeIpClient ip = new FakeIpClient(new IpInfo { Ip = "1.2.3.4" });
+            FakePing ping = new FakePing(24);
+            AppController c = new AppController(ip, ping, new FakePanel(), new FakeTray(), delegate { return null; });
+            int changed = 0;
+            c.NetworkChanged += delegate { changed++; };
+            c.OnNetworkChanged();
+            c.WaitForIdle(200);
+            Assert.Equal(0, ip.Calls);
+            Assert.Equal(0, ping.Calls);
+            Assert.Equal(1, changed);
+            c.Dispose();
+        }
+
+        [Test]
         public static void Wfp_StructSizes_MatchWindows()
         {
             Assert.Equal(200, WfpLayout.FilterSize);

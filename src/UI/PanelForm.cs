@@ -221,7 +221,7 @@ namespace IPTray.UI
             _proxyLink.TextAlign = ContentAlignment.MiddleLeft;
             _proxyLink.Font = Theme.Px(12f, FontWeight.Medium);
             _proxyLink.Text = "Настроить";
-            _proxyLink.SetBounds(S(16), S(98), S(160), S(20));
+            _proxyLink.SetBounds(S(8), S(98), S(160), S(20));
             _proxyLink.Click += delegate { if (OpenProxy != null) OpenProxy(); };
             _accessCard.Controls.Add(_proxyLink);
             _proxySwitch = new SwitchControl();

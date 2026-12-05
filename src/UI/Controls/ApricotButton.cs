@@ -181,31 +181,57 @@ namespace IPTray.UI.Controls
             float iconSize = 16f * k;
             float iconW = Icon.HasValue ? iconSize : 0f;
             float gap = Icon.HasValue ? Tokens.Space2 * k : 0f;
+            float pad = (Plain ? Tokens.Space2 : Tokens.Space4) * k;
             TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
                                     TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
-            Size textSize = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, flags);
-            float total = iconW + gap + textSize.Width;
-            float pad = (Plain ? Tokens.Space2 : Tokens.Space4) * k;
-            float start;
-            switch (TextAlign)
-            {
-                case ContentAlignment.MiddleLeft:
-                case ContentAlignment.TopLeft:
-                case ContentAlignment.BottomLeft:
-                    start = r.X + pad;
-                    break;
-                case ContentAlignment.MiddleRight:
-                case ContentAlignment.TopRight:
-                case ContentAlignment.BottomRight:
-                    start = r.Right - pad - total;
-                    break;
-                default:
-                    start = r.X + (r.Width - total) / 2f;
-                    break;
-            }
 
-            if (Icon.HasValue)
+            if (!Icon.HasValue)
             {
+                Rectangle textRect = new Rectangle(0, 0, Width, Height);
+                TextFormatFlags horizontal;
+                switch (TextAlign)
+                {
+                    case ContentAlignment.MiddleLeft:
+                    case ContentAlignment.TopLeft:
+                    case ContentAlignment.BottomLeft:
+                        textRect.X = (int)Math.Round(r.X + pad);
+                        textRect.Width = Width - textRect.X;
+                        horizontal = TextFormatFlags.Left;
+                        break;
+                    case ContentAlignment.MiddleRight:
+                    case ContentAlignment.TopRight:
+                    case ContentAlignment.BottomRight:
+                        textRect.Width = (int)Math.Round(r.Right - pad);
+                        horizontal = TextFormatFlags.Right;
+                        break;
+                    default:
+                        horizontal = TextFormatFlags.HorizontalCenter;
+                        break;
+                }
+                TextRenderer.DrawText(g, Text ?? "", Font, textRect, ink, flags | horizontal);
+            }
+            else
+            {
+                Size textSize = TextRenderer.MeasureText(Text ?? "", Font, Size.Empty, flags);
+                float total = iconW + gap + textSize.Width;
+                float start;
+                switch (TextAlign)
+                {
+                    case ContentAlignment.MiddleLeft:
+                    case ContentAlignment.TopLeft:
+                    case ContentAlignment.BottomLeft:
+                        start = r.X + pad;
+                        break;
+                    case ContentAlignment.MiddleRight:
+                    case ContentAlignment.TopRight:
+                    case ContentAlignment.BottomRight:
+                        start = r.Right - pad - total;
+                        break;
+                    default:
+                        start = r.X + (r.Width - total) / 2f;
+                        break;
+                }
+
                 RectangleF iconRect = new RectangleF(start, r.Y + (r.Height - iconSize) / 2f, iconSize, iconSize);
                 if (_spinning)
                 {
@@ -224,11 +250,12 @@ namespace IPTray.UI.Controls
                 {
                     Lucide.Draw(g, iconRect, ink, Icon.Value, 1.75f);
                 }
-                start += iconW + gap;
-            }
 
-            Rectangle textRect = new Rectangle((int)start, (int)r.Y, textSize.Width + 2, (int)r.Height);
-            TextRenderer.DrawText(g, Text ?? "", Font, textRect, ink, flags);
+                float textX = start + iconW + gap;
+                Rectangle textRect = new Rectangle((int)Math.Round(textX), 0,
+                    Math.Max(0, Width - (int)Math.Round(textX)), Height);
+                TextRenderer.DrawText(g, Text ?? "", Font, textRect, ink, flags | TextFormatFlags.Left);
+            }
         }
 
         protected override void Dispose(bool disposing)

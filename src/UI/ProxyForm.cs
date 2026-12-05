@@ -581,6 +581,20 @@ namespace IPTray.UI
             base.OnShown(e);
         }
 
+        protected override void WndProc(ref Message m)
+        {
+            // A click on an inactive topmost window should both activate it and
+            // reach the control under the cursor, not be swallowed by activation.
+            const int WM_MOUSEACTIVATE = 0x0021;
+            const int MA_ACTIVATE = 1;
+            if (m.Msg == WM_MOUSEACTIVATE)
+            {
+                m.Result = (IntPtr)MA_ACTIVATE;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             Theme.NoteMouse();

@@ -637,8 +637,12 @@ namespace IPTray.UI
             base.OnHandleCreated(e);
             try
             {
-                int round = 2;
+                // The form's Region owns the 20 px radius; DWM only draws the
+                // dark scrollbar and must not add its own corner border.
+                int round = 1;
                 DwmSetWindowAttribute(Handle, 33, ref round, 4);
+                int noBorder = unchecked((int)0xFFFFFFFE);
+                DwmSetWindowAttribute(Handle, 34, ref noBorder, 4);
                 int dark = 1;
                 DwmSetWindowAttribute(Handle, 20, ref dark, 4);
                 DwmSetWindowAttribute(Handle, 19, ref dark, 4);

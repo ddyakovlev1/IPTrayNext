@@ -67,8 +67,10 @@ namespace IPTray.UI
             base.OnHandleCreated(e);
             try
             {
-                int round = 2;
+                int round = 1;
                 DwmSetWindowAttribute(Handle, 33, ref round, 4);
+                int noBorder = unchecked((int)0xFFFFFFFE);
+                DwmSetWindowAttribute(Handle, 34, ref noBorder, 4);
             }
             catch
             {

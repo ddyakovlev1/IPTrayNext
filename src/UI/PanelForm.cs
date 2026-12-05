@@ -540,8 +540,12 @@ namespace IPTray.UI
             base.OnHandleCreated(e);
             try
             {
-                int round = 2;
+                // Region draws the 20 px Apricot radius. Letting DWM round and
+                // draw its own border would add an 8 px gray halo on top.
+                int round = 1;
                 DwmSetWindowAttribute(Handle, 33, ref round, 4);
+                int noBorder = unchecked((int)0xFFFFFFFE);
+                DwmSetWindowAttribute(Handle, 34, ref noBorder, 4);
             }
             catch
             {

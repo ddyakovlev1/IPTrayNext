@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using IPTray.UI.Controls;
 
@@ -15,6 +16,9 @@ namespace IPTray.UI
 
     public class ConfirmDialog : Form
     {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
         private ConfirmResult _result = ConfirmResult.Cancel;
 
         private float _scale = 1f;
@@ -106,6 +110,21 @@ namespace IPTray.UI
                 CreateParams cp = base.CreateParams;
                 cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
                 return cp;
+            }
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                int round = 1;
+                DwmSetWindowAttribute(Handle, 33, ref round, 4);
+                int noBorder = unchecked((int)0xFFFFFFFE);
+                DwmSetWindowAttribute(Handle, 34, ref noBorder, 4);
+            }
+            catch
+            {
             }
         }
 

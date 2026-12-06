@@ -26,6 +26,7 @@ namespace IPTray.UI
         private readonly Action _resetRoutes;
         private readonly Label _headerTitle;
         private readonly IconButton _closeIcon;
+        private readonly TextField _search;
         private readonly Card _list;
         private Region _listRegion;
         private readonly ConnectionEmptyState _empty;
@@ -42,6 +43,7 @@ namespace IPTray.UI
         private Point _dragOffset;
         private string _snapshotError = "";
         private bool _snapshotErrorInHint;
+        private ProxyConnectionsSnapshot _lastSnapshot;
 
         public ConnectionsForm(
             Func<ProxyConnectionsSnapshot> snapshotProvider,
@@ -68,7 +70,7 @@ namespace IPTray.UI
             DoubleBuffered = true;
             KeyPreview = true;
             Font = Theme.Px(15f, FontWeight.Regular);
-            ClientSize = new Size(S(480), S(502));
+            ClientSize = new Size(S(480), S(582));
             Text = "IP Tray — Подключения";
             int maxHeight = Screen.FromPoint(Cursor.Position).WorkingArea.Height - S(24);
             AutoScroll = ClientSize.Height > maxHeight;
@@ -87,11 +89,18 @@ namespace IPTray.UI
             _closeIcon.Click += delegate { Close(); };
             Controls.Add(_closeIcon);
 
-            AddLabel(this, "АКТИВНЫЕ", S(16), S(72), S(200), S(16),
+            _search = new TextField();
+            _search.LabelText = "ПОИСК";
+            _search.Placeholder = "YouTube";
+            _search.SetBounds(S(16), S(72), S(448), S(72));
+            _search.ValueChanged += delegate { ApplyCurrentSnapshot(); };
+            Controls.Add(_search);
+
+            AddLabel(this, "АКТИВНЫЕ", S(16), S(152), S(200), S(16),
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
 
             _list = new Card();
-            _list.SetBounds(S(16), S(96), S(448), S(320));
+            _list.SetBounds(S(16), S(176), S(448), S(320));
             _list.AutoScroll = true;
             _list.HandleCreated += delegate { ApplyListTheme(); };
             _list.ClientSizeChanged += delegate
@@ -103,15 +112,15 @@ namespace IPTray.UI
             ApplyListRegion();
 
             _empty = new ConnectionEmptyState();
-            _empty.SetBounds(S(16), S(96), S(448), S(320));
+            _empty.SetBounds(S(16), S(176), S(448), S(320));
             _empty.SetContent("Нет активных подключений",
                 "Подключения появятся, когда приложение начнёт ходить через прокси");
             Controls.Add(_empty);
 
-            _hint = AddLabel(this, HintText, S(16), S(424), S(448), S(18),
+            _hint = AddLabel(this, HintText, S(16), S(504), S(448), S(18),
                 Theme.Px(12f, FontWeight.Regular), Tokens.Ink2);
 
-            _rules = AddLabel(this, "", S(16), S(458), S(180), S(20),
+            _rules = AddLabel(this, "", S(16), S(538), S(180), S(20),
                 Theme.Px(12f, FontWeight.Regular), Tokens.Ink2);
             _rules.Visible = false;
 
@@ -119,14 +128,14 @@ namespace IPTray.UI
             _reset.Text = "Сбросить";
             _reset.Plain = true;
             _reset.Icon = LucideIcon.RotateCcw;
-            _reset.SetBounds(S(200), S(452), S(100), S(34));
+            _reset.SetBounds(S(200), S(532), S(100), S(34));
             _reset.Visible = false;
             _reset.Click += delegate { ResetAllClicked(); };
             Controls.Add(_reset);
 
             _close = new ApricotButton();
             _close.Text = "Закрыть";
-            _close.SetBounds(S(364), S(452), S(100), S(34));
+            _close.SetBounds(S(364), S(532), S(100), S(34));
             _close.Click += delegate { Close(); };
             Controls.Add(_close);
 
@@ -183,15 +192,17 @@ namespace IPTray.UI
 
         private void ApplySnapshot(ProxyConnectionsSnapshot snapshot)
         {
+            _lastSnapshot = snapshot;
             bool hasRules = snapshot.RuleCount > 0;
             _rules.Text = "Правил: " + snapshot.RuleCount;
             _rules.Visible = hasRules;
             _reset.Visible = hasRules;
 
             List<ProxyConnectionGroup> groups = snapshot.Groups ?? new List<ProxyConnectionGroup>();
-            if (groups.Count > 0)
+            List<ProxyConnectionGroup> visible = FilterGroups(groups);
+            if (visible.Count > 0)
             {
-                UpdateRows(groups);
+                UpdateRows(visible);
                 _list.Visible = true;
                 _empty.Visible = false;
                 _snapshotError = snapshot.Error ?? "";
@@ -208,7 +219,20 @@ namespace IPTray.UI
                 return;
             }
 
-            UpdateRows(groups);
+            UpdateRows(visible);
+            if (groups.Count > 0)
+            {
+                _snapshotError = snapshot.Error ?? "";
+                if (_snapshotError.Length > 0)
+                    ShowSnapshotError(_snapshotError);
+                else if (!_messageTimer.Enabled)
+                    RestoreHint();
+                string query = (_search.Value ?? "").Trim();
+                ShowEmpty("Ничего не найдено",
+                    "По запросу «" + query + "» нет подключений.");
+                return;
+            }
+
             _snapshotError = "";
             _snapshotErrorInHint = false;
             if (!_messageTimer.Enabled)
@@ -226,6 +250,27 @@ namespace IPTray.UI
 
             ShowEmpty("Нет активных подключений",
                 "Подключения появятся, когда приложение начнёт ходить через прокси");
+        }
+
+        private void ApplyCurrentSnapshot()
+        {
+            if (_lastSnapshot != null)
+                ApplySnapshot(_lastSnapshot);
+        }
+
+        private List<ProxyConnectionGroup> FilterGroups(List<ProxyConnectionGroup> groups)
+        {
+            string query = (_search.Value ?? "").Trim();
+            if (query.Length == 0)
+                return groups;
+
+            List<ProxyConnectionGroup> result = new List<ProxyConnectionGroup>();
+            foreach (ProxyConnectionGroup group in groups)
+            {
+                if (ConnectionText.Matches(group.Host, query))
+                    result.Add(group);
+            }
+            return result;
         }
 
         private void UpdateRows(List<ProxyConnectionGroup> groups)

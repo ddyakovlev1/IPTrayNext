@@ -1141,6 +1141,15 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void ConnectionText_MatchesSearch()
+        {
+            Assert.True(ConnectionText.Matches("youtube.com", "YouTube"));
+            Assert.True(ConnectionText.Matches("youtube.com", "  you  "));
+            Assert.True(ConnectionText.Matches("github.com", ""));
+            Assert.True(!ConnectionText.Matches("github.com", "YouTube"));
+        }
+
+        [Test]
         public static void ConnectionsForm_ActiveGroupsRemainVisibleWithErrors()
         {
             bool providerThrows = false;

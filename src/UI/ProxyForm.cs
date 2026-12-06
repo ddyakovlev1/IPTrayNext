@@ -86,7 +86,7 @@ namespace IPTray.UI
             DoubleBuffered = true;
             KeyPreview = true;
             Font = Theme.Px(15f, FontWeight.Regular);
-            ClientSize = new Size(S(480), S(836));
+            ClientSize = new Size(S(480), S(862));
             Text = "IP Tray — Прокси";
             // 150–200% DPI makes the fixed height taller than a 1080p screen;
             // cap to the work area and let the form scroll instead of hiding
@@ -240,7 +240,7 @@ namespace IPTray.UI
 
             _status = new StatusLine();
             _status.Line = "Мост выключен";
-            _status.SetBounds(S(16), S(796), S(180), S(20));
+            _status.SetBounds(S(16), S(820), S(180), S(20));
             Controls.Add(_status);
 
             _connectionsLink = new ApricotButton();
@@ -249,7 +249,7 @@ namespace IPTray.UI
             _connectionsLink.TextAlign = ContentAlignment.MiddleLeft;
             _connectionsLink.Font = Theme.Px(12f, FontWeight.Medium);
             _connectionsLink.TextInset = 2;
-            _connectionsLink.SetBounds(S(200), S(796), S(64), S(20));
+            _connectionsLink.SetBounds(S(16), S(792), S(64), S(20));
             _connectionsLink.Enabled = false;
             _connectionsLink.Click += delegate
             {
@@ -261,14 +261,14 @@ namespace IPTray.UI
 
             _closeButton = new ApricotButton();
             _closeButton.Text = "Закрыть";
-            _closeButton.SetBounds(S(272), S(788), S(84), S(34));
+            _closeButton.SetBounds(S(272), S(812), S(84), S(34));
             _closeButton.Click += delegate { CloseRequested(); };
             Controls.Add(_closeButton);
 
             _save = new ApricotButton();
             _save.Text = "Сохранить";
             _save.Primary = true;
-            _save.SetBounds(S(364), S(788), S(100), S(34));
+            _save.SetBounds(S(364), S(812), S(100), S(34));
             _save.Click += delegate { SaveClicked(); };
             Controls.Add(_save);
 

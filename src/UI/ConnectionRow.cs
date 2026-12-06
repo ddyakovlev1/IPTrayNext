@@ -25,6 +25,14 @@ namespace IPTray.UI
                 word = "соединений";
             return connections + " " + word;
         }
+
+        public static bool Matches(string text, string query)
+        {
+            string value = (query ?? "").Trim();
+            if (value.Length == 0)
+                return true;
+            return (text ?? "").IndexOf(value, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
     }
 
     public sealed class ConnectionRow : Control

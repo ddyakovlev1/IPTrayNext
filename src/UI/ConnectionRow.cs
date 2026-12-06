@@ -86,12 +86,23 @@ namespace IPTray.UI
         {
             if (group == null)
                 return;
+
+            bool changed = _group == null ||
+                !string.Equals(_group.Host, group.Host, StringComparison.OrdinalIgnoreCase) ||
+                _group.Connections != group.Connections ||
+                _group.Route != group.Route ||
+                _group.HasRule != group.HasRule ||
+                _group.Mixed != group.Mixed ||
+                _group.Inactive != group.Inactive;
             _group = group;
+            if (!changed)
+                return;
+
             _updating = true;
             _route.SelectedIndex = group.Route == ProxyRoute.Vpn ? 1 : 0;
             _updating = false;
-            _reset.Visible = group.HasRule;
-            PositionChildren();
+            if (_reset.Visible != group.HasRule)
+                _reset.Visible = group.HasRule;
             Invalidate();
         }
 
@@ -135,12 +146,20 @@ namespace IPTray.UI
                     new Rectangle(Theme.S(16, k), Theme.S(10, k), textWidth, Theme.S(20, k)),
                     Tokens.Ink, flags);
 
-                string count = ConnectionText.Count(_group.Connections);
+                string count;
                 Color countColor = Tokens.Ink2;
-                if (_group.Mixed)
+                if (_group.Inactive)
                 {
-                    count += " · часть на другом маршруте";
-                    countColor = Tokens.Warning;
+                    count = "правило · нет активных соединений";
+                }
+                else
+                {
+                    count = ConnectionText.Count(_group.Connections);
+                    if (_group.Mixed)
+                    {
+                        count += " · часть на другом маршруте";
+                        countColor = Tokens.Warning;
+                    }
                 }
                 TextRenderer.DrawText(g, count, _countFont,
                     new Rectangle(Theme.S(16, k), Theme.S(31, k), textWidth, Theme.S(18, k)),

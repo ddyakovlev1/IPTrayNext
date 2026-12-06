@@ -9,6 +9,7 @@ namespace IPTray.Proxy
         public ProxyRoute Route;
         public bool HasRule;
         public bool Mixed;
+        public bool Inactive;
     }
 
     public sealed class ProxyConnectionsSnapshot
@@ -17,5 +18,6 @@ namespace IPTray.Proxy
         public string Error;
         public int RuleCount;
         public List<ProxyConnectionGroup> Groups;
+        public Dictionary<string, ProxyRoute> Rules;
     }
 }

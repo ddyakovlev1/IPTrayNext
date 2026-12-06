@@ -233,7 +233,8 @@ namespace IPTray
 
         public void RefreshTrayIcon()
         {
-            bool warning;
+            bool proxyOff;
+            bool timezoneOff;
             bool hasLocation;
             string flagPath;
             string ip;
@@ -241,11 +242,13 @@ namespace IPTray
 
             lock (_gate)
             {
-                warning = !_state.ProxyEnabled;
+                proxyOff = !_state.ProxyEnabled;
+                timezoneOff = !_state.TimezoneOn;
                 hasLocation = _state.Ip != null && string.IsNullOrEmpty(_state.IpError);
                 flagPath = _state.FlagPath ?? "";
                 ip = hasLocation && _state.Ip.Ip != null ? _state.Ip.Ip : "";
-                key = (warning ? "1" : "0") + "|" +
+                key = (proxyOff ? "1" : "0") +
+                      (timezoneOff ? "1" : "0") + "|" +
                       (hasLocation ? "1" : "0") + "|" +
                       ip + "|" + flagPath;
                 if (key == _trayKey)
@@ -254,7 +257,7 @@ namespace IPTray
             }
 
             Icon icon;
-            if (warning)
+            if (proxyOff || timezoneOff)
                 icon = Theme.WarningIcon();
             else if (hasLocation)
                 icon = FlagCache.LoadIcon(flagPath, 32, Tokens.Line) ?? Theme.AppIcon();
@@ -262,23 +265,28 @@ namespace IPTray
                 icon = Theme.AppIcon();
 
             _tray.SetIcon(icon);
-            _tray.SetTooltip(BuildTooltip(ip, warning));
+            _tray.SetTooltip(BuildTooltip(ip, proxyOff, timezoneOff));
         }
 
-        private static string BuildTooltip(string ip, bool warning)
+        private static string BuildTooltip(string ip, bool proxyOff, bool timezoneOff)
         {
             // NotifyIcon.Text rejects strings longer than 63 characters.
+            string warning;
+            if (proxyOff && timezoneOff)
+                warning = " · прокси и время выключены";
+            else if (proxyOff)
+                warning = " · прокси выключен";
+            else if (timezoneOff)
+                warning = " · время по прокси выключено";
+            else
+                warning = "";
+
             string text = "IP Tray Next";
             if (ip.Length > 0)
                 text += " · " + ip;
-            if (warning)
-                text += " · прокси выключен";
+            text += warning;
             if (text.Length > 63)
-            {
-                text = "IP Tray Next";
-                if (warning)
-                    text += " · прокси выключен";
-            }
+                text = "IP Tray Next" + warning;
             return text.Length > 63 ? text.Substring(0, 63) : text;
         }
 

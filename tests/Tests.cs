@@ -251,6 +251,7 @@ namespace IPTray.Tests
             AppController c = new AppController(
                 new FakeIpClient(new IpInfo { Ip = "1.2.3.4", Country = "США", CountryCode = "US" }),
                 new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.State.TimezoneOn = true;
             c.RefreshTrayIcon();
             Assert.True(tray.LastTooltip.Contains("прокси выключен"));
             Assert.True(ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
@@ -272,12 +273,49 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void AppController_TrayWarning_FollowsTimezoneState()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new IpInfo { Ip = "1.2.3.4" }),
+                new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.State.ProxyEnabled = true;
+            c.State.TimezoneOn = false;
+            c.RefreshTrayIcon();
+            Assert.True(ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
+            Assert.True(tray.LastTooltip.Contains("время по прокси выключено"));
+            int icons = tray.IconSets;
+            c.State.TimezoneOn = true;
+            c.RefreshTrayIcon();
+            Assert.True(!ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
+            Assert.True(!tray.LastTooltip.Contains("выключено"));
+            Assert.True(tray.IconSets > icons);
+            c.Dispose();
+        }
+
+        [Test]
+        public static void AppController_TrayWarning_BothOffMessage()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new IpInfo()),
+                new FakePing(null), new FakePanel(), tray, delegate { return null; });
+            c.State.ProxyEnabled = false;
+            c.State.TimezoneOn = false;
+            c.RefreshTrayIcon();
+            Assert.Equal("IP Tray Next · прокси и время выключены", tray.LastTooltip);
+            Assert.True(ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
+            c.Dispose();
+        }
+
+        [Test]
         public static void AppController_TrayWarning_NoIp()
         {
             FakeTray tray = new FakeTray();
             AppController c = new AppController(
                 new FakeIpClient(new GeoException("нет сети")),
                 new FakePing(null), new FakePanel(), tray, delegate { return null; });
+            c.State.TimezoneOn = true;
             c.RefreshAll();
             c.WaitForIdle(2000);
             WaitUntil(delegate { return tray.LastTooltip.Length > 0; }, 2000);
@@ -292,6 +330,7 @@ namespace IPTray.Tests
             AppController c = new AppController(
                 new FakeIpClient(new IpInfo()),
                 new FakePing(null), new FakePanel(), tray, delegate { return null; });
+            c.State.TimezoneOn = true;
             c.RefreshAll();
             c.WaitForIdle(2000);
             WaitUntil(delegate { return tray.LastTooltip.Length > 0; }, 2000);
@@ -306,6 +345,7 @@ namespace IPTray.Tests
             AppController c = new AppController(
                 new FakeIpClient(new IpInfo { Ip = "2001:0db8:85a3:0000:0000:8a2e:0370:7334" }),
                 new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.State.TimezoneOn = true;
             c.RefreshAll();
             c.WaitForIdle(2000);
             WaitUntil(delegate { return tray.LastTooltip.Contains("прокси выключен"); }, 2000);
@@ -320,6 +360,7 @@ namespace IPTray.Tests
             AppController c = new AppController(
                 new FakeIpClient(new IpInfo { Ip = "1.2.3.4" }),
                 new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.State.TimezoneOn = true;
             c.RefreshAll();
             c.WaitForIdle(2000);
             WaitUntil(delegate { return tray.LastIcon != null; }, 2000);
@@ -848,6 +889,20 @@ namespace IPTray.Tests
                     bridge.SetRoute("127.0.0.1", ProxyRoute.Vpn);
                     WaitForSnapshot(bridge, s => s.Groups.Count == 1 && s.Groups[0].Host == "127.0.0.2");
                 }
+            }
+        }
+
+        [Test]
+        public static void Bridge_Snapshot_IncludesRulesExcludingInternal()
+        {
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.SetRoute("example.com", ProxyRoute.Vpn);
+                bridge.SetRoute("ipwho.is", ProxyRoute.Vpn);
+                ProxyConnectionsSnapshot snapshot = bridge.ConnectionsSnapshot();
+                Assert.Equal(1, snapshot.RuleCount);
+                Assert.True(snapshot.Rules.ContainsKey("example.com"));
+                Assert.True(!snapshot.Rules.ContainsKey("ipwho.is"));
             }
         }
 
@@ -1401,6 +1456,239 @@ namespace IPTray.Tests
                     Assert.True(!list.Region.IsVisible(new Point(0, 0), graphics));
                     Assert.True(list.Region.IsVisible(new Point(list.Width / 2, 1), graphics));
                 }
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionsForm_ShowsVpnRuleRow()
+        {
+            ProxyConnectionsSnapshot snapshot = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                RuleCount = 1,
+                Groups = new List<ProxyConnectionGroup>
+                {
+                    new ProxyConnectionGroup
+                    {
+                        Host = "vpn.example",
+                        Connections = 2,
+                        Route = ProxyRoute.Vpn,
+                        HasRule = true
+                    }
+                }
+            };
+            using (ConnectionsForm form = new ConnectionsForm(delegate { return snapshot; }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+                Dictionary<string, ConnectionRow> rows = (Dictionary<string, ConnectionRow>)typeof(ConnectionsForm)
+                    .GetField("_rows", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                ConnectionRow row = rows["vpn.example"];
+                SegmentedControl route = (SegmentedControl)typeof(ConnectionRow)
+                    .GetField("_route", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(row);
+                IconButton reset = (IconButton)typeof(ConnectionRow)
+                    .GetField("_reset", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(row);
+                Assert.Equal(1, route.SelectedIndex);
+                Assert.True(route.Visible);
+                Assert.True(reset.Visible);
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionsForm_ShowsInactiveVpnRuleRow()
+        {
+            ProxyConnectionsSnapshot snapshot = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                RuleCount = 1,
+                Groups = new List<ProxyConnectionGroup>(),
+                Rules = new Dictionary<string, ProxyRoute>()
+            };
+            snapshot.Rules["vpn.example"] = ProxyRoute.Vpn;
+
+            using (ConnectionsForm form = new ConnectionsForm(delegate { return snapshot; }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+                Dictionary<string, ConnectionRow> rows = (Dictionary<string, ConnectionRow>)typeof(ConnectionsForm)
+                    .GetField("_rows", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                Assert.True(rows.ContainsKey("vpn.example"));
+                ConnectionRow row = rows["vpn.example"];
+                SegmentedControl route = (SegmentedControl)typeof(ConnectionRow)
+                    .GetField("_route", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(row);
+                IconButton reset = (IconButton)typeof(ConnectionRow)
+                    .GetField("_reset", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(row);
+                ProxyConnectionGroup group = (ProxyConnectionGroup)typeof(ConnectionRow)
+                    .GetField("_group", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(row);
+                Assert.Equal(1, route.SelectedIndex);
+                Assert.True(reset.Visible);
+                Assert.True(group.Inactive);
+                Assert.Equal(0, group.Connections);
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionsForm_SnapshotUpdate_KeepsScrollPosition()
+        {
+            List<ProxyConnectionGroup> groups = new List<ProxyConnectionGroup>();
+            for (int i = 0; i < 20; i++)
+                groups.Add(new ProxyConnectionGroup
+                {
+                    Host = "host" + i.ToString("00") + ".example",
+                    Connections = 1,
+                    Route = ProxyRoute.Proxy
+                });
+            ProxyConnectionsSnapshot snapshot = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                Groups = groups
+            };
+            using (ConnectionsForm form = new ConnectionsForm(delegate { return snapshot; }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+                global::System.Windows.Forms.Timer timer = (global::System.Windows.Forms.Timer)typeof(ConnectionsForm)
+                    .GetField("_timer", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                timer.Stop();
+                ScrollableControl list = (ScrollableControl)typeof(ConnectionsForm)
+                    .GetField("_list", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                list.AutoScrollPosition = new Point(0, 300);
+                Application.DoEvents();
+                int before = list.VerticalScroll.Value;
+                Assert.True(before > 0, "list must be scrollable");
+                typeof(ConnectionsForm)
+                    .GetMethod("ApplySnapshot", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(form, new object[] { snapshot });
+                Application.DoEvents();
+                Assert.Equal(before, list.VerticalScroll.Value);
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionsForm_SnapshotUpdate_KeepsVisibleHostWhenAboveRowRemoved()
+        {
+            List<ProxyConnectionGroup> groups = new List<ProxyConnectionGroup>();
+            for (int i = 0; i < 20; i++)
+                groups.Add(new ProxyConnectionGroup
+                {
+                    Host = "host" + i.ToString("00") + ".example",
+                    Connections = 1,
+                    Route = ProxyRoute.Proxy
+                });
+            ProxyConnectionsSnapshot initial = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                Groups = groups
+            };
+            List<ProxyConnectionGroup> withoutFirst = new List<ProxyConnectionGroup>(groups);
+            withoutFirst.RemoveAt(0);
+            ProxyConnectionsSnapshot updated = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                Groups = withoutFirst
+            };
+
+            using (ConnectionsForm form = new ConnectionsForm(delegate { return initial; }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+                ((global::System.Windows.Forms.Timer)typeof(ConnectionsForm)
+                    .GetField("_timer", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form)).Stop();
+                ScrollableControl list = (ScrollableControl)typeof(ConnectionsForm)
+                    .GetField("_list", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                Dictionary<string, ConnectionRow> rows = (Dictionary<string, ConnectionRow>)typeof(ConnectionsForm)
+                    .GetField("_rows", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                list.AutoScrollPosition = new Point(0, 300);
+                Application.DoEvents();
+                int beforeOffset = rows["host05.example"].Top;
+                typeof(ConnectionsForm)
+                    .GetMethod("ApplySnapshot", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(form, new object[] { updated });
+                Application.DoEvents();
+                int afterOffset = rows["host05.example"].Top;
+                Assert.Equal(beforeOffset, afterOffset);
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionsForm_ScrollActivity_DefersSnapshotUpdate()
+        {
+            ProxyConnectionGroup group = new ProxyConnectionGroup
+            {
+                Host = "scroll.example",
+                Connections = 1,
+                Route = ProxyRoute.Proxy
+            };
+            ProxyConnectionsSnapshot current = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                Groups = new List<ProxyConnectionGroup> { group }
+            };
+            using (ConnectionsForm form = new ConnectionsForm(delegate { return current; }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+                ((global::System.Windows.Forms.Timer)typeof(ConnectionsForm)
+                    .GetField("_timer", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form)).Stop();
+                Dictionary<string, ConnectionRow> rows = (Dictionary<string, ConnectionRow>)typeof(ConnectionsForm)
+                    .GetField("_rows", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                ProxyConnectionGroup changed = new ProxyConnectionGroup
+                {
+                    Host = "scroll.example",
+                    Connections = 5,
+                    Route = ProxyRoute.Proxy
+                };
+                current = new ProxyConnectionsSnapshot
+                {
+                    Running = true,
+                    Groups = new List<ProxyConnectionGroup> { changed }
+                };
+
+                object list = typeof(ConnectionsForm)
+                    .GetField("_list", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                typeof(Card)
+                    .GetMethod("OnScrollActivity", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(list, new object[] { EventArgs.Empty });
+                typeof(ConnectionsForm)
+                    .GetMethod("RefreshSnapshot", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(form, null);
+                Application.DoEvents();
+                Assert.Equal(1, ((ProxyConnectionGroup)typeof(ConnectionRow)
+                    .GetField("_group", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(rows["scroll.example"])).Connections);
+
+                DateTime deadline = DateTime.UtcNow.AddMilliseconds(600);
+                while (DateTime.UtcNow < deadline &&
+                       ((ProxyConnectionGroup)typeof(ConnectionRow)
+                           .GetField("_group", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                           .GetValue(rows["scroll.example"])).Connections != 5)
+                {
+                    Application.DoEvents();
+                    Thread.Sleep(10);
+                }
+                Assert.Equal(5, ((ProxyConnectionGroup)typeof(ConnectionRow)
+                    .GetField("_group", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(rows["scroll.example"])).Connections);
                 form.Close();
             }
         }

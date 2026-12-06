@@ -36,6 +36,7 @@ namespace IPTray.UI
         private readonly ApricotButton _close;
         private readonly Timer _timer = new Timer();
         private readonly Timer _messageTimer = new Timer();
+        private readonly Timer _scrollIdle = new Timer();
         private readonly Dictionary<string, ConnectionRow> _rows =
             new Dictionary<string, ConnectionRow>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _rowOrder = new List<string>();
@@ -44,6 +45,10 @@ namespace IPTray.UI
         private string _snapshotError = "";
         private bool _snapshotErrorInHint;
         private ProxyConnectionsSnapshot _lastSnapshot;
+        private ProxyConnectionsSnapshot _pendingSnapshot;
+        private Exception _pendingException;
+        private bool _scrolling;
+        private bool _applyingSnapshot;
 
         public ConnectionsForm(
             Func<ProxyConnectionsSnapshot> snapshotProvider,
@@ -79,7 +84,7 @@ namespace IPTray.UI
 
             _headerTitle = AddLabel(this, "Подключения", S(16), S(14), S(220), S(26),
                 Theme.Px(20f, FontWeight.Semibold), Tokens.Ink);
-            AddLabel(this, "Активные соединения через мост", S(16), S(40), S(300), S(18),
+            AddLabel(this, "Активные соединения и сохранённые правила", S(16), S(40), S(380), S(18),
                 Theme.Px(13f, FontWeight.Regular), Tokens.Ink2);
 
             _closeIcon = new IconButton();
@@ -95,7 +100,7 @@ namespace IPTray.UI
             _search.ValueChanged += delegate { ApplyCurrentSnapshot(); };
             Controls.Add(_search);
 
-            AddLabel(this, "АКТИВНЫЕ", S(16), S(152), S(200), S(16),
+            AddLabel(this, "ПОДКЛЮЧЕНИЯ И ПРАВИЛА", S(16), S(152), S(260), S(16),
                 Theme.Px(12f, FontWeight.Medium), Tokens.Ink2);
 
             _list = new Card();
@@ -146,6 +151,10 @@ namespace IPTray.UI
             _timer.Tick += delegate { RefreshSnapshot(); };
             _timer.Start();
 
+            _list.ScrollActivity += delegate { OnListScrollActivity(); };
+            _scrollIdle.Interval = 180;
+            _scrollIdle.Tick += delegate { ApplyPendingSnapshot(); };
+
             _messageTimer.Interval = 2500;
             _messageTimer.Tick += delegate
             {
@@ -166,30 +175,89 @@ namespace IPTray.UI
                 ProxyConnectionsSnapshot snapshot = _snapshotProvider();
                 if (snapshot == null)
                     throw new InvalidOperationException("Нет данных о подключениях");
+                if (_scrolling)
+                {
+                    _pendingSnapshot = snapshot;
+                    _pendingException = null;
+                    return;
+                }
                 ApplySnapshot(snapshot);
             }
             catch (Exception ex)
             {
-                string error = string.IsNullOrEmpty(ex.Message)
-                    ? "Не удалось получить состояние моста."
-                    : ex.Message;
-                if (_rows.Count > 0)
+                if (_scrolling)
                 {
-                    _snapshotError = error;
-                    _list.Visible = true;
-                    _empty.Visible = false;
-                    ShowSnapshotError(error);
+                    _pendingSnapshot = null;
+                    _pendingException = ex;
+                    return;
                 }
-                else
-                {
-                    _snapshotError = "";
-                    _snapshotErrorInHint = false;
-                    ShowEmpty("Ошибка подключений", error);
-                }
+                ApplySnapshotError(ex);
             }
         }
 
+        private void ApplySnapshotError(Exception ex)
+        {
+            string error = string.IsNullOrEmpty(ex.Message)
+                ? "Не удалось получить состояние моста."
+                : ex.Message;
+            if (_rows.Count > 0)
+            {
+                _snapshotError = error;
+                _list.Visible = true;
+                _empty.Visible = false;
+                ShowSnapshotError(error);
+            }
+            else
+            {
+                _snapshotError = "";
+                _snapshotErrorInHint = false;
+                ShowEmpty("Ошибка подключений", error);
+            }
+        }
+
+        private void OnListScrollActivity()
+        {
+            if (_applyingSnapshot)
+                return;
+            _scrolling = true;
+            _scrollIdle.Stop();
+            _scrollIdle.Start();
+        }
+
+        private void ApplyPendingSnapshot()
+        {
+            _scrollIdle.Stop();
+            _scrolling = false;
+            ProxyConnectionsSnapshot snapshot = _pendingSnapshot;
+            Exception error = _pendingException;
+            _pendingSnapshot = null;
+            _pendingException = null;
+            if (snapshot != null)
+                ApplySnapshot(snapshot);
+            else if (error != null)
+                ApplySnapshotError(error);
+        }
+
         private void ApplySnapshot(ProxyConnectionsSnapshot snapshot)
+        {
+            if (_applyingSnapshot)
+            {
+                _pendingSnapshot = snapshot;
+                return;
+            }
+
+            _applyingSnapshot = true;
+            try
+            {
+                ApplySnapshotCore(snapshot);
+            }
+            finally
+            {
+                _applyingSnapshot = false;
+            }
+        }
+
+        private void ApplySnapshotCore(ProxyConnectionsSnapshot snapshot)
         {
             _lastSnapshot = snapshot;
             bool hasRules = snapshot.RuleCount > 0;
@@ -198,7 +266,8 @@ namespace IPTray.UI
             _reset.Visible = hasRules;
 
             List<ProxyConnectionGroup> groups = snapshot.Groups ?? new List<ProxyConnectionGroup>();
-            List<ProxyConnectionGroup> visible = FilterGroups(groups);
+            List<ProxyConnectionGroup> visible = new List<ProxyConnectionGroup>(FilterGroups(groups));
+            AddInactiveRules(visible, groups, snapshot.Rules);
             if (visible.Count > 0)
             {
                 UpdateRows(visible);
@@ -253,8 +322,14 @@ namespace IPTray.UI
 
         private void ApplyCurrentSnapshot()
         {
-            if (_lastSnapshot != null)
-                ApplySnapshot(_lastSnapshot);
+            if (_lastSnapshot == null)
+                return;
+            if (_scrolling)
+            {
+                _pendingSnapshot = _lastSnapshot;
+                return;
+            }
+            ApplySnapshot(_lastSnapshot);
         }
 
         private List<ProxyConnectionGroup> FilterGroups(List<ProxyConnectionGroup> groups)
@@ -272,6 +347,36 @@ namespace IPTray.UI
             return result;
         }
 
+        private void AddInactiveRules(
+            List<ProxyConnectionGroup> visible,
+            List<ProxyConnectionGroup> activeGroups,
+            Dictionary<string, ProxyRoute> rules)
+        {
+            if (rules == null || rules.Count == 0)
+                return;
+
+            HashSet<string> active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ProxyConnectionGroup group in activeGroups)
+                active.Add(group.Host);
+
+            string query = (_search.Value ?? "").Trim();
+            foreach (KeyValuePair<string, ProxyRoute> pair in rules)
+            {
+                if (active.Contains(pair.Key))
+                    continue;
+                if (!ConnectionText.Matches(pair.Key, query))
+                    continue;
+                visible.Add(new ProxyConnectionGroup
+                {
+                    Host = pair.Key,
+                    Connections = 0,
+                    Route = pair.Value,
+                    HasRule = true,
+                    Inactive = true
+                });
+            }
+        }
+
         private void UpdateRows(List<ProxyConnectionGroup> groups)
         {
             List<ProxyConnectionGroup> ordered = new List<ProxyConnectionGroup>(groups);
@@ -279,6 +384,25 @@ namespace IPTray.UI
             {
                 return StringComparer.OrdinalIgnoreCase.Compare(left.Host, right.Host);
             });
+
+            bool layoutChanged = ordered.Count != _rowOrder.Count;
+            if (!layoutChanged)
+            {
+                for (int i = 0; i < ordered.Count; i++)
+                {
+                    if (!string.Equals(ordered[i].Host, _rowOrder[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        layoutChanged = true;
+                        break;
+                    }
+                }
+            }
+
+            string anchorHost = null;
+            int anchorIndex = -1;
+            int anchorOffset = 0;
+            if (layoutChanged)
+                FindVisibleAnchor(out anchorHost, out anchorIndex, out anchorOffset);
 
             HashSet<string> current = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (ProxyConnectionGroup group in ordered)
@@ -312,7 +436,53 @@ namespace IPTray.UI
                 }
                 _rowOrder.Add(group.Host);
             }
+
+            if (!layoutChanged)
+                return;
+
             LayoutRows();
+            RestoreVisibleAnchor(anchorHost, anchorIndex, anchorOffset);
+        }
+
+        private void FindVisibleAnchor(out string host, out int index, out int offset)
+        {
+            host = null;
+            index = -1;
+            offset = 0;
+            int height = _list.ClientSize.Height;
+            for (int i = 0; i < _rowOrder.Count; i++)
+            {
+                ConnectionRow row;
+                if (!_rows.TryGetValue(_rowOrder[i], out row))
+                    continue;
+                if (row.Top + row.Height <= 0)
+                    continue;
+                if (row.Top >= height)
+                    break;
+                host = _rowOrder[i];
+                index = i;
+                offset = row.Top;
+                return;
+            }
+        }
+
+        private void RestoreVisibleAnchor(string host, int index, int offset)
+        {
+            if (string.IsNullOrEmpty(host))
+                return;
+
+            ConnectionRow row;
+            if (!_rows.TryGetValue(host, out row))
+            {
+                int fallback = Math.Min(index, _rowOrder.Count - 1);
+                if (fallback < 0 || !_rows.TryGetValue(_rowOrder[fallback], out row))
+                    return;
+            }
+
+            int currentScroll = -_list.AutoScrollPosition.Y;
+            int layoutTop = row.Top + currentScroll;
+            int target = Math.Max(0, layoutTop - offset);
+            _list.AutoScrollPosition = new Point(0, target);
         }
 
         private void LayoutRows()
@@ -322,8 +492,11 @@ namespace IPTray.UI
             for (int i = 0; i < _rowOrder.Count; i++)
             {
                 ConnectionRow row;
-                if (_rows.TryGetValue(_rowOrder[i], out row))
-                    row.SetBounds(0, i * rowHeight, width, rowHeight);
+                if (!_rows.TryGetValue(_rowOrder[i], out row))
+                    continue;
+                Rectangle bounds = new Rectangle(0, i * rowHeight, width, rowHeight);
+                if (row.Bounds != bounds)
+                    row.Bounds = bounds;
             }
         }
 
@@ -458,6 +631,8 @@ namespace IPTray.UI
             _timer.Dispose();
             _messageTimer.Stop();
             _messageTimer.Dispose();
+            _scrollIdle.Stop();
+            _scrollIdle.Dispose();
             base.OnFormClosed(e);
         }
 

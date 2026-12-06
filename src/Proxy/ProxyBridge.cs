@@ -323,7 +323,13 @@ namespace IPTray.Proxy
                 ProxyConnectionsSnapshot snapshot = new ProxyConnectionsSnapshot();
                 snapshot.Running = _running;
                 snapshot.Error = _lastError ?? "";
-                snapshot.RuleCount = _routes.Count;
+                snapshot.Rules = new Dictionary<string, ProxyRoute>(StringComparer.OrdinalIgnoreCase);
+                foreach (KeyValuePair<string, ProxyRoute> pair in _routes)
+                {
+                    if (!ProxyRoutes.IsInternalHost(pair.Key))
+                        snapshot.Rules[pair.Key] = pair.Value;
+                }
+                snapshot.RuleCount = snapshot.Rules.Count;
                 snapshot.Groups = new List<ProxyConnectionGroup>();
 
                 Dictionary<string, ProxyConnectionGroup> groups = new Dictionary<string, ProxyConnectionGroup>(StringComparer.OrdinalIgnoreCase);

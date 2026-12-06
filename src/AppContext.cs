@@ -532,6 +532,7 @@ namespace IPTray
                 _coordinator.OnIpUpdated(_controller.State.Ip);
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _panel.Render(_controller.State);
+            _controller.RefreshTrayIcon();
             if (_proxyForm != null)
                 _proxyForm.SetTimezoneState(enabled);
         }
@@ -549,6 +550,7 @@ namespace IPTray
                 _coordinator.OnIpUpdated(_controller.State.Ip);
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
             _panel.Render(_controller.State);
+            _controller.RefreshTrayIcon();
         }
 
         private void OnKillSwitchTick()

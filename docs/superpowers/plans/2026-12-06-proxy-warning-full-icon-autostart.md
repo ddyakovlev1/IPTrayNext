@@ -210,17 +210,17 @@ git commit -m "fix: register reliable elevated autostart task"
 
 **Files:** no source changes.
 
-- [ ] **Step 1: Run tests and build**
+- [x] **Step 1: Run tests and build**
 
 Run: `cmd /c test.bat` and `cmd /c build.bat`.
 Expected: 0 failed; `IPTrayNext.exe` rebuilt.
 
-- [ ] **Step 2: Copy the new exe to the installed folder**
+- [x] **Step 2: Copy the new exe to the installed folder**
 
 Copy `.\IPTrayNext.exe` to `%LOCALAPPDATA%\Programs\IPTrayNext\IPTrayNext.exe`;
 verify SHA-256 equality.
 
-- [ ] **Step 3: Stop the old elevated repo build and start the installed app**
+- [x] **Step 3: Stop the old elevated repo build and start the installed app**
 
 Run an elevated PowerShell (one UAC prompt):
 
@@ -231,7 +231,7 @@ Start-Process "$env:LOCALAPPDATA\Programs\IPTrayNext\IPTrayNext.exe"
 
 Expected: `IPTrayNext-admin` process gone; `IPTrayNext` process running.
 
-- [ ] **Step 4: Verify the task**
+- [x] **Step 4: Verify the task**
 
 Run:
 
@@ -244,7 +244,7 @@ Expected: action points to the installed exe, `HighestAvailable`, no
 `StartBoundary`, `ExecutionTimeLimit` `PT0S`, battery flags false; process
 running.
 
-- [ ] **Step 5: Render preview and report**
+- [x] **Step 5: Render preview and report**
 
 Render `Theme.WarningIcon()` at 32×32 and 4×, plus the normal flag; inspect the
 PNG. Report the install path, task state, and how to see the full red icon.

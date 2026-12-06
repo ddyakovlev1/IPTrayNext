@@ -18,7 +18,9 @@ namespace IPTray.UI
         EyeOff,
         Globe,
         Plus,
-        ArrowUp
+        ArrowUp,
+        Network,
+        RotateCcw
     }
 
     // Lucide paths on a 24x24 grid. Path data is copied from lucide-static
@@ -73,6 +75,20 @@ namespace IPTray.UI
                 case LucideIcon.RefreshCw:
                     Add(p, "M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8");
                     Add(p, "M21 3v5h-5");
+                    break;
+                case LucideIcon.RotateCcw:
+                    Add(p, "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8");
+                    Add(p, "M3 3v5h5");
+                    break;
+                case LucideIcon.Network:
+                    using (GraphicsPath tile = Theme.RoundRect(new RectangleF(2, 16, 6, 6), 1))
+                        p.AddPath(tile, false);
+                    using (GraphicsPath tile = Theme.RoundRect(new RectangleF(9, 2, 6, 6), 1))
+                        p.AddPath(tile, false);
+                    using (GraphicsPath tile = Theme.RoundRect(new RectangleF(16, 16, 6, 6), 1))
+                        p.AddPath(tile, false);
+                    Add(p, "M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3");
+                    Add(p, "M12 12V8");
                     break;
                 case LucideIcon.Settings:
                     Add(p, "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915");

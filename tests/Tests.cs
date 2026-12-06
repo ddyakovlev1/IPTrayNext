@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using IPTray;
 using IPTray.Net;
 using IPTray.Proxy;
@@ -939,6 +940,37 @@ namespace IPTray.Tests
             {
                 f.Value = "secret";
                 Assert.Equal('\u25CF', f.PasswordCharForTest);
+            }
+        }
+
+        [Test]
+        public static void ConnectionText_CountPlural()
+        {
+            Assert.Equal("1 соединение", ConnectionText.Count(1));
+            Assert.Equal("2 соединения", ConnectionText.Count(2));
+            Assert.Equal("5 соединений", ConnectionText.Count(5));
+            Assert.Equal("11 соединений", ConnectionText.Count(11));
+            Assert.Equal("21 соединение", ConnectionText.Count(21));
+        }
+
+        private sealed class TestSegment : SegmentedControl
+        {
+            public void Press(Keys key)
+            {
+                OnKeyDown(new KeyEventArgs(key));
+            }
+        }
+
+        [Test]
+        public static void SegmentedControl_KeyboardMovesSelection()
+        {
+            using (TestSegment control = new TestSegment())
+            {
+                control.Options = new string[] { "Прокси", "ВПН" };
+                control.Press(Keys.Right);
+                Assert.Equal(1, control.SelectedIndex);
+                control.Press(Keys.Left);
+                Assert.Equal(0, control.SelectedIndex);
             }
         }
 

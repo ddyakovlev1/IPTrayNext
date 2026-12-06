@@ -50,6 +50,7 @@ namespace IPTray.UI
         private readonly ApricotButton _test;
         private readonly StatusLine _testStatus;
         private readonly StatusLine _status;
+        private readonly ApricotButton _connectionsLink;
         private readonly ApricotButton _save;
         private readonly ApricotButton _closeButton;
         private readonly Timer _timer = new Timer();
@@ -62,6 +63,7 @@ namespace IPTray.UI
         public event Func<ProxyConfig, bool, bool> SaveRequested;
         public event Action<ProxyConfig> TestRequested;
         public event Action<bool> TimezoneChanged;
+        public event Action ConnectionsRequested;
         public event Action ClosedEvent;
 
         public ProxyForm(ProxyConfig config, Func<ProxyStatus> statusProvider, bool timezoneEnabled)
@@ -238,11 +240,28 @@ namespace IPTray.UI
 
             _status = new StatusLine();
             _status.Line = "Мост выключен";
-            _status.SetBounds(S(16), S(796), S(230), S(20));
+            _status.SetBounds(S(16), S(796), S(180), S(20));
             Controls.Add(_status);
+
+            _connectionsLink = new ApricotButton();
+            _connectionsLink.Text = "Настроить";
+            _connectionsLink.Plain = true;
+            _connectionsLink.TextAlign = ContentAlignment.MiddleLeft;
+            _connectionsLink.Font = Theme.Px(12f, FontWeight.Medium);
+            _connectionsLink.TextInset = 2;
+            _connectionsLink.SetBounds(S(200), S(796), S(64), S(20));
+            _connectionsLink.Enabled = false;
+            _connectionsLink.Click += delegate
+            {
+                Action handler = ConnectionsRequested;
+                if (handler != null)
+                    handler();
+            };
+            Controls.Add(_connectionsLink);
+
             _closeButton = new ApricotButton();
             _closeButton.Text = "Закрыть";
-            _closeButton.SetBounds(S(252), S(788), S(100), S(34));
+            _closeButton.SetBounds(S(272), S(788), S(84), S(34));
             _closeButton.Click += delegate { CloseRequested(); };
             Controls.Add(_closeButton);
 
@@ -276,12 +295,12 @@ namespace IPTray.UI
             else if (status.Blocked)
                 SetStatus(_status, "Остановлен: нет туннеля Happ", Tokens.Warning, Tokens.Warning);
             else if (status.Running)
-                SetStatus(_status, "Мост запущен" +
-                    (status.Connections > 0 ? " · соединений: " + status.Connections : ""),
+                SetStatus(_status, "Мост запущен · " + status.Connections,
                     Tokens.Success, Tokens.Success);
             else
                 SetStatus(_status, "Мост выключен", Tokens.Ink3, Tokens.Ink2);
 
+            _connectionsLink.Enabled = status.Running;
             _geoNote.Text = status.GeoNote;
             _geoNote.ForeColor = status.GeoLoaded ? Tokens.Success : Tokens.Ink2;
         }

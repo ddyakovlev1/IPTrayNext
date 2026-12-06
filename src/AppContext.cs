@@ -101,6 +101,7 @@ namespace IPTray
                 _controller.State.ProxyRunning = _proxyBridge.Running;
                 _controller.State.ProxyError = _proxyBridge.LastError ?? "";
                 _panel.Render(_controller.State);
+                _controller.RefreshTrayIcon();
             };
 
             _autostart = new Autostart(new ProcessRunner(), "IPTrayNext", Application.ExecutablePath);
@@ -166,6 +167,7 @@ namespace IPTray
             _controller.State.TimezoneOn = settings.Timezone.Enabled;
             _controller.State.ZoneReal = _timezone.RealIana() ?? "";
 
+            _controller.RefreshTrayIcon();
             _controller.Start();
 
             if (showProxy)
@@ -278,6 +280,7 @@ namespace IPTray
             if (!string.IsNullOrEmpty(_killSwitch.LastError))
                 Log.Error("Kill switch: " + _killSwitch.LastError);
             _panel.Update(_controller.State);
+            _controller.RefreshTrayIcon();
         }
 
         private void OpenProxyWindow()
@@ -385,6 +388,7 @@ namespace IPTray
                 RefreshGeo();
             _controller.State.LocalPort = _settings.Proxy.LocalPort;
             _panel.Update(_controller.State);
+            _controller.RefreshTrayIcon();
             // A proxy change changes the exit IP and flag: re-read both once,
             // even though background refreshes are otherwise off.
             _controller.RefreshAll();

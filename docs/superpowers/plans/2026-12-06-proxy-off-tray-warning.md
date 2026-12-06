@@ -42,7 +42,7 @@
 - Produces: `IPTray.UI.Theme.AppIcon(bool warning)`; `Theme.AppIcon()` keeps returning the no-warning icon.
 - Produces: `IPTray.Net.FlagCache.LoadIcon(string path, int size, Color? border, bool warning)`; existing overloads keep their behavior.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Add to `tests/Tests.cs`:
 
@@ -125,12 +125,12 @@ private static int CountWhite(Bitmap bitmap)
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify failure**
+- [x] **Step 2: Run the tests to verify failure**
 
 Run: `cmd /c test.bat`
 Expected: compile error mentioning `TrayBadge` or the new overloads.
 
-- [ ] **Step 3: Implement the badge and factories**
+- [x] **Step 3: Implement the badge and factories**
 
 Create `src/UI/TrayBadge.cs`:
 
@@ -163,12 +163,12 @@ public static Icon LoadIcon(string path, int size, Color? border, bool warning)
 
 Draw the scaled flag and border as today, then call `TrayBadge.Draw(g, size)` when `warning`. Keep the existing 2- and 3-argument overloads delegating with `false`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cmd /c test.bat`
 Expected: all tests pass, including the three new ones.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/UI/TrayBadge.cs src/UI/Theme.cs src/Net/FlagCache.cs tests/Tests.cs docs/superpowers/specs/2026-12-06-proxy-off-tray-warning-design.md docs/superpowers/plans/2026-12-06-proxy-off-tray-warning.md
@@ -188,7 +188,7 @@ git commit -m "feat: draw proxy-off badge on tray icons"
 - Produces: `public void AppController.RefreshTrayIcon()`
 - Produces in tests: `FakeTray.LastTooltip`, `FakeTray.IconSets`
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 Add to `tests/Tests.cs`:
 
@@ -282,12 +282,12 @@ internal sealed class FakeTray : ITraySink
 }
 ```
 
-- [ ] **Step 2: Run the tests to verify failure**
+- [x] **Step 2: Run the tests to verify failure**
 
 Run: `cmd /c test.bat`
 Expected: FAIL — warning text missing or `RefreshTrayIcon` undefined.
 
-- [ ] **Step 3: Implement `RefreshTrayIcon` and wire state changes**
+- [x] **Step 3: Implement `RefreshTrayIcon` and wire state changes**
 
 In `AppController.cs`:
 
@@ -312,12 +312,12 @@ In `AppContext.cs`, call `_controller.RefreshTrayIcon()`:
 - at the end of `ToggleKillSwitch` after `_panel.Update(...)`;
 - at the end of `OnProxySave` after `_panel.Update(...)`, before `_controller.RefreshAll()`.
 
-- [ ] **Step 4: Run the tests to verify they pass**
+- [x] **Step 4: Run the tests to verify they pass**
 
 Run: `cmd /c test.bat`
 Expected: all tests pass, including both new controller tests.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/AppController.cs src/AppContext.cs tests/Tests.cs

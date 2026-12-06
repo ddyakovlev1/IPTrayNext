@@ -244,6 +244,81 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void AppController_TrayWarning_FollowsProxyState()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new IpInfo { Ip = "1.2.3.4", Country = "США", CountryCode = "US" }),
+                new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.RefreshTrayIcon();
+            Assert.True(tray.LastTooltip.Contains("прокси выключен"));
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            WaitUntil(delegate { return tray.LastTooltip.Contains("1.2.3.4"); }, 2000);
+            Assert.True(tray.LastTooltip.Contains("прокси выключен"));
+            int icons = tray.IconSets;
+            c.State.ProxyEnabled = true;
+            c.RefreshTrayIcon();
+            Assert.True(!tray.LastTooltip.Contains("прокси выключен"));
+            Assert.True(tray.IconSets > icons);
+            int settled = tray.IconSets;
+            c.RefreshTrayIcon();
+            Assert.Equal(settled, tray.IconSets);
+            c.Dispose();
+        }
+
+        [Test]
+        public static void AppController_TrayWarning_NoIp()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new GeoException("нет сети")),
+                new FakePing(null), new FakePanel(), tray, delegate { return null; });
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            WaitUntil(delegate { return tray.LastTooltip.Length > 0; }, 2000);
+            Assert.Equal("IP Tray Next · прокси выключен", tray.LastTooltip);
+            c.Dispose();
+        }
+
+        [Test]
+        public static void AppController_TrayWarning_EmptyIpHasNoDanglingSeparator()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new IpInfo()),
+                new FakePing(null), new FakePanel(), tray, delegate { return null; });
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            WaitUntil(delegate { return tray.LastTooltip.Length > 0; }, 2000);
+            Assert.Equal("IP Tray Next · прокси выключен", tray.LastTooltip);
+            c.Dispose();
+        }
+
+        [Test]
+        public static void AppController_TrayWarning_MissingFlagUsesBadgedAppIcon()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new IpInfo { Ip = "1.2.3.4" }),
+                new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            WaitUntil(delegate { return tray.LastIcon != null; }, 2000);
+            using (Bitmap icon = tray.LastIcon.ToBitmap())
+                Assert.True(CountRed(icon) > 10, "fallback icon carries badge");
+            c.Dispose();
+        }
+
+        private static void WaitUntil(Func<bool> condition, int timeoutMs)
+        {
+            DateTime end = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (!condition() && DateTime.UtcNow < end)
+                Thread.Sleep(10);
+            Assert.True(condition(), "condition timed out");
+        }
+
+        [Test]
         public static void PanelForm_RefreshButton_RaisesRefreshAllOnce()
         {
             using (PanelForm form = new PanelForm())
@@ -1207,7 +1282,10 @@ namespace IPTray.Tests
 
     internal sealed class FakeTray : ITraySink
     {
-        public void SetIcon(Icon icon) { }
-        public void SetTooltip(string text) { }
+        public int IconSets;
+        public Icon LastIcon;
+        public string LastTooltip = "";
+        public void SetIcon(Icon icon) { IconSets++; LastIcon = icon; }
+        public void SetTooltip(string text) { LastTooltip = text; }
     }
 }

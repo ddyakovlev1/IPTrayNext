@@ -53,6 +53,7 @@ namespace IPTray
         private int _pingGeneration;
         private NetworkWatcher _watcher;
         private bool _stopped;
+        private string _trayKey = "";
 
         public AppController(IIpClient ip, IPingService ping, IPanelSink panel, ITraySink tray, Func<string> proxyUrl)
         {
@@ -192,7 +193,7 @@ namespace IPTray
             if (!current)
                 return;
 
-            UpdateTray(info, flag, error);
+            RefreshTrayIcon();
             Render();
 
             if (error == null && info != null)
@@ -230,20 +231,42 @@ namespace IPTray
                 Render();
         }
 
-        private void UpdateTray(IpInfo info, string flag, Exception error)
+        public void RefreshTrayIcon()
         {
-            if (error != null || info == null)
+            bool warning;
+            bool hasLocation;
+            string flagPath;
+            string ip;
+            string key;
+
+            lock (_gate)
             {
-                _tray.SetIcon(Theme.AppIcon());
-                _tray.SetTooltip("IP Tray Next");
-                return;
+                warning = !_state.ProxyEnabled;
+                hasLocation = _state.Ip != null && string.IsNullOrEmpty(_state.IpError);
+                flagPath = _state.FlagPath ?? "";
+                ip = hasLocation && _state.Ip.Ip != null ? _state.Ip.Ip : "";
+                key = (warning ? "1" : "0") + "|" +
+                      (hasLocation ? "1" : "0") + "|" +
+                      ip + "|" + flagPath;
+                if (key == _trayKey)
+                    return;
+                _trayKey = key;
             }
 
-            Icon icon = FlagCache.LoadIcon(flag, 32, Tokens.Line);
+            Icon icon = null;
+            if (hasLocation)
+                icon = FlagCache.LoadIcon(flagPath, 32, Tokens.Line, warning);
             if (icon == null)
-                icon = Theme.AppIcon();
+                icon = Theme.AppIcon(warning);
+
+            string tooltip = "IP Tray Next";
+            if (ip.Length > 0)
+                tooltip += " · " + ip;
+            if (warning)
+                tooltip += " · прокси выключен";
+
             _tray.SetIcon(icon);
-            _tray.SetTooltip("IP Tray Next · " + info.Ip);
+            _tray.SetTooltip(tooltip);
         }
 
         private void Render()

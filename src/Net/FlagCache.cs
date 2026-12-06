@@ -4,7 +4,6 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Net;
 using System.Runtime.InteropServices;
-using IPTray.UI;
 
 namespace IPTray.Net
 {
@@ -98,15 +97,10 @@ namespace IPTray.Net
 
         public static Icon LoadIcon(string path, int size)
         {
-            return LoadIcon(path, size, null, false);
+            return LoadIcon(path, size, null);
         }
 
         public static Icon LoadIcon(string path, int size, Color? border)
-        {
-            return LoadIcon(path, size, border, false);
-        }
-
-        public static Icon LoadIcon(string path, int size, Color? border, bool warning)
         {
             if (string.IsNullOrEmpty(path) || !File.Exists(path) || size <= 0)
                 return null;
@@ -133,8 +127,6 @@ namespace IPTray.Net
                             using (Pen pen = new Pen(border.Value, 1f))
                                 g.DrawRectangle(pen, x, y, width - 1, height - 1);
                         }
-                        if (warning)
-                            TrayBadge.Draw(g, size);
                     }
 
                     IntPtr handle = bitmap.GetHicon();

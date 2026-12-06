@@ -253,11 +253,13 @@ namespace IPTray
                 _trayKey = key;
             }
 
-            Icon icon = null;
-            if (hasLocation)
-                icon = FlagCache.LoadIcon(flagPath, 32, Tokens.Line, warning);
-            if (icon == null)
-                icon = Theme.AppIcon(warning);
+            Icon icon;
+            if (warning)
+                icon = Theme.WarningIcon();
+            else if (hasLocation)
+                icon = FlagCache.LoadIcon(flagPath, 32, Tokens.Line) ?? Theme.AppIcon();
+            else
+                icon = Theme.AppIcon();
 
             _tray.SetIcon(icon);
             _tray.SetTooltip(BuildTooltip(ip, warning));

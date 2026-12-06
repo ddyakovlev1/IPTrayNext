@@ -252,14 +252,17 @@ namespace IPTray.Tests
                 new FakePing(24), new FakePanel(), tray, delegate { return null; });
             c.RefreshTrayIcon();
             Assert.True(tray.LastTooltip.Contains("прокси выключен"));
+            Assert.True(ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
             c.RefreshAll();
             c.WaitForIdle(2000);
             WaitUntil(delegate { return tray.LastTooltip.Contains("1.2.3.4"); }, 2000);
             Assert.True(tray.LastTooltip.Contains("прокси выключен"));
+            Assert.True(ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
             int icons = tray.IconSets;
             c.State.ProxyEnabled = true;
             c.RefreshTrayIcon();
             Assert.True(!tray.LastTooltip.Contains("прокси выключен"));
+            Assert.True(!ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
             Assert.True(tray.IconSets > icons);
             int settled = tray.IconSets;
             c.RefreshTrayIcon();
@@ -310,7 +313,7 @@ namespace IPTray.Tests
         }
 
         [Test]
-        public static void AppController_TrayWarning_MissingFlagUsesBadgedAppIcon()
+        public static void AppController_TrayWarning_UsesFullWarningIcon()
         {
             FakeTray tray = new FakeTray();
             AppController c = new AppController(
@@ -319,8 +322,9 @@ namespace IPTray.Tests
             c.RefreshAll();
             c.WaitForIdle(2000);
             WaitUntil(delegate { return tray.LastIcon != null; }, 2000);
+            Assert.True(ReferenceEquals(tray.LastIcon, Theme.WarningIcon()));
             using (Bitmap icon = tray.LastIcon.ToBitmap())
-                Assert.True(CountRed(icon) > 10, "fallback icon carries badge");
+                Assert.True(CountRed(icon) > 500, "full warning icon");
             c.Dispose();
         }
 
@@ -841,53 +845,27 @@ namespace IPTray.Tests
         }
 
         [Test]
-        public static void TrayBadge_DrawsRedCircleAndWhiteMark()
+        public static void TrayWarningIcon_DrawsFullRedField()
         {
             using (Bitmap bitmap = new Bitmap(32, 32))
             {
                 using (Graphics g = Graphics.FromImage(bitmap))
                 {
                     g.Clear(Color.Transparent);
-                    TrayBadge.Draw(g, 32);
+                    TrayWarningIcon.Draw(g, 32);
                 }
-                Assert.True(CountRed(bitmap) > 10, "red badge pixels");
-                Assert.True(CountWhite(bitmap) > 1, "white exclamation pixels");
+                Assert.True(CountRed(bitmap) > 500, "full red field");
+                Assert.True(CountWhite(bitmap) > 5, "white exclamation");
             }
         }
 
         [Test]
-        public static void Theme_AppIcon_WarningAddsBadge()
+        public static void Theme_WarningIcon_IsFullRed()
         {
-            using (Bitmap plain = Theme.AppIcon(false).ToBitmap())
-            using (Bitmap warned = Theme.AppIcon(true).ToBitmap())
+            using (Bitmap icon = Theme.WarningIcon().ToBitmap())
             {
-                Assert.Equal(0, CountRed(plain));
-                Assert.True(CountRed(warned) > 10, "warning badge on app icon");
-            }
-        }
-
-        [Test]
-        public static void FlagCache_LoadIcon_WarningAddsBadge()
-        {
-            string path = Path.Combine(Path.GetTempPath(), "iptray-flag-badge-test.png");
-            using (Bitmap source = new Bitmap(8, 8))
-            {
-                using (Graphics g = Graphics.FromImage(source))
-                    g.Clear(Color.FromArgb(30, 60, 190));
-                source.Save(path, global::System.Drawing.Imaging.ImageFormat.Png);
-            }
-            try
-            {
-                using (Bitmap plain = FlagCache.LoadIcon(path, 32, Tokens.Line, false).ToBitmap())
-                using (Bitmap warned = FlagCache.LoadIcon(path, 32, Tokens.Line, true).ToBitmap())
-                {
-                    Assert.Equal(0, CountRed(plain));
-                    Assert.True(CountRed(warned) > 10, "warning badge on flag");
-                }
-            }
-            finally
-            {
-                File.Delete(path);
+                Assert.True(CountRed(icon) > 500, "warning icon red field");
+                Assert.True(CountWhite(icon) > 5, "warning icon exclamation");
             }
         }
 

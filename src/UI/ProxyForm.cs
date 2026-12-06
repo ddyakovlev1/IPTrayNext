@@ -249,7 +249,9 @@ namespace IPTray.UI
             _connectionsLink.TextAlign = ContentAlignment.MiddleLeft;
             _connectionsLink.Font = Theme.Px(12f, FontWeight.Medium);
             _connectionsLink.TextInset = 2;
-            _connectionsLink.SetBounds(S(16), S(792), S(64), S(20));
+            int linkWidth = S(64);
+            _connectionsLink.SetBounds(_test.Left + (_test.Width - linkWidth) / 2, S(792),
+                linkWidth, S(20));
             _connectionsLink.Enabled = false;
             _connectionsLink.Click += delegate
             {

@@ -1130,6 +1130,37 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void TextField_PlaceholderKeepsRoundedBorderVisible()
+        {
+            using (Form host = new Form())
+            using (TextField field = new TextField { LabelText = "ПОИСК", Placeholder = "x" })
+            {
+                host.FormBorderStyle = FormBorderStyle.None;
+                host.BackColor = Tokens.Bg;
+                host.ClientSize = new Size(480, 120);
+                field.SetBounds(16, 20, 448, 72);
+                host.Controls.Add(field);
+                host.Show();
+                Application.DoEvents();
+
+                float k = field.DeviceDpi / 96f;
+                using (Bitmap bmp = new Bitmap(host.Width, host.Height))
+                {
+                    host.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                    int sampleX = field.Left + field.Width / 2;
+                    int top = field.Top + (int)Math.Floor(21f * k);
+                    int bottom = field.Top + (int)Math.Ceiling(24f * k);
+                    int maxRed = 0;
+                    for (int y = top; y <= bottom && y < bmp.Height; y++)
+                        maxRed = Math.Max(maxRed, bmp.GetPixel(sampleX, y).R);
+                    Assert.True(maxRed >= 0x50,
+                        "Placeholder label covered the field's top border (max red " + maxRed + ")");
+                }
+                host.Close();
+            }
+        }
+
+        [Test]
         public static void ConnectionText_CountPlural()
         {
             Assert.Equal("1 соединение", ConnectionText.Count(1));

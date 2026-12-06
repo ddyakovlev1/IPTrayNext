@@ -91,7 +91,6 @@ namespace IPTray.UI
 
             _search = new TextField();
             _search.LabelText = "ПОИСК";
-            _search.Placeholder = "YouTube";
             _search.SetBounds(S(16), S(72), S(448), S(72));
             _search.ValueChanged += delegate { ApplyCurrentSnapshot(); };
             Controls.Add(_search);

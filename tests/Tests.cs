@@ -624,14 +624,52 @@ namespace IPTray.Tests
         }
 
         [Test]
-        public static void Autostart_CreateArgs()
+        public static void Autostart_TaskXml_LogonWithoutStartBoundary()
         {
-            string args = Autostart.BuildCreateArgs("IPTrayNext", @"C:\Apps\IPTrayNext.exe");
-            Assert.True(args.Contains("/TN IPTrayNext"));
-            Assert.True(args.Contains("/SC ONLOGON"));
-            Assert.True(args.Contains("/RL HIGHEST"));
-            Assert.True(args.Contains("--autostart"));
-            Assert.True(args.Contains(@"C:\Apps\IPTrayNext.exe"));
+            string xml = Autostart.BuildTaskXml("IPTrayNext", @"C:\Apps\IPTrayNext.exe", @"PC\Danil");
+            Assert.True(xml.Contains("<LogonTrigger>"));
+            Assert.True(!xml.Contains("StartBoundary"));
+            Assert.True(xml.Contains("<RunLevel>HighestAvailable</RunLevel>"));
+            Assert.True(xml.Contains("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"));
+            Assert.True(xml.Contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
+            Assert.True(xml.Contains(@"C:\Apps\IPTrayNext.exe"));
+            Assert.True(xml.Contains("--autostart"));
+        }
+
+        [Test]
+        public static void Autostart_TaskXml_EscapesPath()
+        {
+            string xml = Autostart.BuildTaskXml("IPTrayNext", @"C:\A&B\IPTrayNext.exe", "user");
+            Assert.True(xml.Contains("A&amp;B"));
+            Assert.True(!xml.Contains("A&B"));
+        }
+
+        [Test]
+        public static void Autostart_Enable_UsesXmlArgs()
+        {
+            FakeRunner runner = new FakeRunner(0, "");
+            Autostart a = new Autostart(runner, "IPTrayNext", @"C:\Apps\IPTrayNext.exe");
+            Assert.True(a.Enable());
+            Assert.True(runner.LastArgs.Contains("/Create"));
+            Assert.True(runner.LastArgs.Contains("/TN \"IPTrayNext\""));
+            Assert.True(runner.LastArgs.Contains("/XML"));
+            Assert.True(runner.LastArgs.Contains("/F"));
+        }
+
+        [Test]
+        public static void Autostart_RefreshPath_SkipsNonInstalledBuild()
+        {
+            string repo = @"C:\Users\Danil\Documents\OpenCode\IPTray\IPTrayNext-admin.exe";
+            Assert.True(Autostart.IsInstalledPath(Autostart.InstalledExePath));
+            Assert.True(!Autostart.IsInstalledPath(repo));
+
+            FakeRunner skipped = new FakeRunner(0, "");
+            new Autostart(skipped, "IPTrayNext", repo).RefreshPath();
+            Assert.Equal(0, skipped.Calls);
+
+            FakeRunner installed = new FakeRunner(0, "");
+            new Autostart(installed, "IPTrayNext", Autostart.InstalledExePath).RefreshPath();
+            Assert.Equal(2, installed.Calls);
         }
 
         [Test]
@@ -1160,6 +1198,10 @@ namespace IPTray.Tests
         private readonly int _code;
         private readonly string _output;
 
+        public int Calls;
+        public string LastFile = "";
+        public string LastArgs = "";
+
         public FakeRunner(int code, string output)
         {
             _code = code;
@@ -1168,6 +1210,9 @@ namespace IPTray.Tests
 
         public ProcessResult Run(string file, string arguments)
         {
+            Calls++;
+            LastFile = file;
+            LastArgs = arguments;
             ProcessResult result = new ProcessResult();
             result.Code = _code;
             result.Output = _output;

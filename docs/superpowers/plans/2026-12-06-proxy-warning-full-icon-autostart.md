@@ -137,7 +137,7 @@ git commit -m "feat: use full warning icon when proxy is off"
 - Produces: `Autostart.IsInstalledPath(string exePath)`
 - Removes: `Autostart.BuildCreateArgs`.
 
-- [ ] **Step 1: Write failing tests**
+- [x] **Step 1: Write failing tests**
 
 ```csharp
 [Test]
@@ -170,12 +170,12 @@ public static void Autostart_RefreshPath_SkipsNonInstalledBuild()
 }
 ```
 
-- [ ] **Step 2: Run tests to verify failure**
+- [x] **Step 2: Run tests to verify failure**
 
 Run: `cmd /c test.bat`
 Expected: compile error for `BuildTaskXml` / `InstalledExePath`.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `Autostart`:
 
@@ -192,12 +192,12 @@ In `Autostart`:
   `if (IsEnabled()) Enable();`.
 - Keep `IsEnabled` and `Disable` as they are.
 
-- [ ] **Step 4: Run tests to verify pass**
+- [x] **Step 4: Run tests to verify pass**
 
 Run: `cmd /c test.bat`
 Expected: all tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/System/Autostart.cs tests/Tests.cs

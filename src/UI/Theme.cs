@@ -177,16 +177,39 @@ namespace IPTray.UI
 
         private static Bitmap _appIconBitmap;
         private static Icon _appIcon;
+        private static Bitmap _appIconWarningBitmap;
+        private static Icon _appIconWarning;
         private static Bitmap _globeBitmap;
         private static Icon _globeIcon;
 
         public static Icon AppIcon()
         {
+            return AppIcon(false);
+        }
+
+        public static Icon AppIcon(bool warning)
+        {
+            if (warning)
+            {
+                if (_appIconWarning != null)
+                    return _appIconWarning;
+                _appIconWarningBitmap = BuildAppIconBitmap(true);
+                _appIconWarning = Icon.FromHandle(_appIconWarningBitmap.GetHicon());
+                return _appIconWarning;
+            }
+
             if (_appIcon != null)
                 return _appIcon;
 
-            _appIconBitmap = new Bitmap(32, 32);
-            using (Graphics g = Graphics.FromImage(_appIconBitmap))
+            _appIconBitmap = BuildAppIconBitmap(false);
+            _appIcon = Icon.FromHandle(_appIconBitmap.GetHicon());
+            return _appIcon;
+        }
+
+        private static Bitmap BuildAppIconBitmap(bool warning)
+        {
+            Bitmap bitmap = new Bitmap(32, 32);
+            using (Graphics g = Graphics.FromImage(bitmap))
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 g.Clear(Color.Transparent);
@@ -194,9 +217,10 @@ namespace IPTray.UI
                 using (SolidBrush brush = new SolidBrush(Tokens.Surface2))
                     g.FillPath(brush, tile);
                 Lucide.Draw(g, new RectangleF(7, 7, 18, 18), Tokens.Accent, LucideIcon.Globe);
+                if (warning)
+                    TrayBadge.Draw(g, 32);
             }
-            _appIcon = Icon.FromHandle(_appIconBitmap.GetHicon());
-            return _appIcon;
+            return bitmap;
         }
 
         public static Icon GlobeIcon(int size)

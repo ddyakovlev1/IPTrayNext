@@ -751,6 +751,83 @@ namespace IPTray.Tests
             Assert.True(Motion.EaseOut(0.5) > 0.5);
         }
 
+        [Test]
+        public static void TrayBadge_DrawsRedCircleAndWhiteMark()
+        {
+            using (Bitmap bitmap = new Bitmap(32, 32))
+            {
+                using (Graphics g = Graphics.FromImage(bitmap))
+                {
+                    g.Clear(Color.Transparent);
+                    TrayBadge.Draw(g, 32);
+                }
+                Assert.True(CountRed(bitmap) > 10, "red badge pixels");
+                Assert.True(CountWhite(bitmap) > 1, "white exclamation pixels");
+            }
+        }
+
+        [Test]
+        public static void Theme_AppIcon_WarningAddsBadge()
+        {
+            using (Bitmap plain = Theme.AppIcon(false).ToBitmap())
+            using (Bitmap warned = Theme.AppIcon(true).ToBitmap())
+            {
+                Assert.Equal(0, CountRed(plain));
+                Assert.True(CountRed(warned) > 10, "warning badge on app icon");
+            }
+        }
+
+        [Test]
+        public static void FlagCache_LoadIcon_WarningAddsBadge()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-flag-badge-test.png");
+            using (Bitmap source = new Bitmap(8, 8))
+            {
+                using (Graphics g = Graphics.FromImage(source))
+                    g.Clear(Color.FromArgb(30, 60, 190));
+                source.Save(path, global::System.Drawing.Imaging.ImageFormat.Png);
+            }
+            try
+            {
+                using (Bitmap plain = FlagCache.LoadIcon(path, 32, Tokens.Line, false).ToBitmap())
+                using (Bitmap warned = FlagCache.LoadIcon(path, 32, Tokens.Line, true).ToBitmap())
+                {
+                    Assert.Equal(0, CountRed(plain));
+                    Assert.True(CountRed(warned) > 10, "warning badge on flag");
+                }
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        private static int CountRed(Bitmap bitmap)
+        {
+            int count = 0;
+            for (int x = 0; x < bitmap.Width; x++)
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    Color c = bitmap.GetPixel(x, y);
+                    if (c.R >= 200 && c.G >= 60 && c.G <= 140 && c.B >= 60 && c.B <= 140)
+                        count++;
+                }
+            return count;
+        }
+
+        private static int CountWhite(Bitmap bitmap)
+        {
+            int count = 0;
+            for (int x = 0; x < bitmap.Width; x++)
+                for (int y = 0; y < bitmap.Height; y++)
+                {
+                    Color c = bitmap.GetPixel(x, y);
+                    if (c.R >= 225 && c.G >= 225 && c.B >= 225)
+                        count++;
+                }
+            return count;
+        }
+
         private static void WriteAscii(NetworkStream stream, string text)
         {
             TestIo.WriteAscii(stream, text);

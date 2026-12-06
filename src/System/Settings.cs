@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Web.Script.Serialization;
+using IPTray.Proxy;
 
 namespace IPTray.System
 {
@@ -16,6 +17,7 @@ namespace IPTray.System
         public string PasswordEnc = "";
         public int LocalPort = 18080;
         public bool IgnoreRu;
+        public Dictionary<string, string> Routes = new Dictionary<string, string>();
     }
 
     public sealed class TimeZoneSettings
@@ -55,6 +57,7 @@ namespace IPTray.System
             copy.Proxy.PasswordEnc = Proxy.PasswordEnc;
             copy.Proxy.LocalPort = Proxy.LocalPort;
             copy.Proxy.IgnoreRu = Proxy.IgnoreRu;
+            copy.Proxy.Routes = new Dictionary<string, string>(Proxy.Routes);
             copy.Timezone.Enabled = Timezone.Enabled;
             copy.Timezone.Backup = Timezone.Backup;
             copy.Timezone.BackupIana = Timezone.BackupIana;
@@ -103,6 +106,7 @@ namespace IPTray.System
                     int localPort = GetInt(proxy, 18080, "local_port", "LocalPort");
                     settings.Proxy.LocalPort = localPort > 0 ? localPort : 18080;
                     settings.Proxy.IgnoreRu = GetBool(proxy, false, "ignore_ru", "IgnoreRu");
+                    ReadRoutes(proxy, settings.Proxy.Routes);
                 }
 
                 Dictionary<string, object> timezone = GetDict(root, "timezone", "Timezone");
@@ -154,6 +158,7 @@ namespace IPTray.System
             proxy["password_enc"] = settings.Proxy.PasswordEnc ?? "";
             proxy["local_port"] = settings.Proxy.LocalPort;
             proxy["ignore_ru"] = settings.Proxy.IgnoreRu;
+            proxy["routes"] = WriteRoutes(settings.Proxy.Routes);
 
             Dictionary<string, object> timezone = new Dictionary<string, object>();
             timezone["enabled"] = settings.Timezone.Enabled;
@@ -199,6 +204,39 @@ namespace IPTray.System
             settings.Timezone.Owned = false;
             settings.SystemProxyOwned = false;
             return settings;
+        }
+
+        private static void ReadRoutes(Dictionary<string, object> proxy, Dictionary<string, string> routes)
+        {
+            Dictionary<string, object> stored = GetDict(proxy, "routes", "Routes");
+            if (stored == null)
+                return;
+            foreach (KeyValuePair<string, object> pair in stored)
+            {
+                string host = ProxyRoutes.NormalizeHost(pair.Key);
+                if (host.Length == 0)
+                    continue;
+                ProxyRoute route;
+                if (ProxyRoutes.TryParse(Convert.ToString(pair.Value), out route))
+                    routes[host] = ProxyRoutes.ToValue(route);
+            }
+        }
+
+        private static Dictionary<string, object> WriteRoutes(Dictionary<string, string> routes)
+        {
+            Dictionary<string, object> stored = new Dictionary<string, object>();
+            if (routes == null)
+                return stored;
+            foreach (KeyValuePair<string, string> pair in routes)
+            {
+                string host = ProxyRoutes.NormalizeHost(pair.Key);
+                if (host.Length == 0)
+                    continue;
+                ProxyRoute route;
+                if (ProxyRoutes.TryParse(pair.Value, out route))
+                    stored[host] = ProxyRoutes.ToValue(route);
+            }
+            return stored;
         }
 
         private static object GetValue(Dictionary<string, object> dict, params string[] names)

@@ -15,6 +15,7 @@ namespace IPTray.Proxy
         public string Password = "";
         public int LocalPort = 18080;
         public bool IgnoreRu;
+        public Dictionary<string, string> Routes = new Dictionary<string, string>();
 
         public bool IsConfigured()
         {
@@ -183,6 +184,8 @@ namespace IPTray.Proxy
             config.Username = settings.Username ?? "";
             config.LocalPort = settings.LocalPort > 0 ? settings.LocalPort : 18080;
             config.IgnoreRu = settings.IgnoreRu;
+            if (settings.Routes != null)
+                config.Routes = new Dictionary<string, string>(settings.Routes);
             try
             {
                 config.Password = Dpapi.Unprotect(settings.PasswordEnc);
@@ -204,6 +207,8 @@ namespace IPTray.Proxy
             settings.Username = Username;
             settings.LocalPort = LocalPort;
             settings.IgnoreRu = IgnoreRu;
+            if (Routes != null)
+                settings.Routes = new Dictionary<string, string>(Routes);
             try
             {
                 settings.PasswordEnc = Dpapi.Protect(Password);

@@ -383,6 +383,76 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void ProxyRoute_NormalizesHost()
+        {
+            Assert.Equal("example.com", ProxyRoutes.NormalizeHost(" Example.COM. "));
+            Assert.Equal("", ProxyRoutes.NormalizeHost("  "));
+        }
+
+        [Test]
+        public static void ProxyRoute_ParsesValues()
+        {
+            ProxyRoute route;
+            Assert.True(ProxyRoutes.TryParse("VPN", out route));
+            Assert.Equal(ProxyRoute.Vpn, route);
+            Assert.True(ProxyRoutes.TryParse("proxy", out route));
+            Assert.Equal(ProxyRoute.Proxy, route);
+            Assert.True(!ProxyRoutes.TryParse("direct", out route));
+        }
+
+        [Test]
+        public static void ProxyRoute_RecognizesInternalHosts()
+        {
+            Assert.True(ProxyRoutes.IsInternalHost("ipwho.is"));
+            Assert.True(ProxyRoutes.IsInternalHost("flagcdn.com"));
+            Assert.True(ProxyRoutes.IsInternalHost("api.ipwho.is"));
+            Assert.True(!ProxyRoutes.IsInternalHost("example.com"));
+        }
+
+        [Test]
+        public static void Settings_RoutesRoundtrip()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-routes-test.json");
+            AppSettings s = new AppSettings();
+            s.Proxy.Routes[" YouTube.com. "] = ProxyRoutes.VpnValue;
+            SettingsStore.Save(path, s);
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.Equal(1, loaded.Proxy.Routes.Count);
+            Assert.Equal(ProxyRoutes.VpnValue, loaded.Proxy.Routes["youtube.com"]);
+        }
+
+        [Test]
+        public static void Settings_RoutesIgnoreUnknownValue()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-routes-invalid-test.json");
+            File.WriteAllText(path, "{\"proxy\":{\"routes\":{\"a.com\":\"bogus\",\"b.com\":\"vpn\"}}}");
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.Equal(1, loaded.Proxy.Routes.Count);
+            Assert.Equal(ProxyRoutes.VpnValue, loaded.Proxy.Routes["b.com"]);
+        }
+
+        [Test]
+        public static void Settings_CloneCopiesRoutes()
+        {
+            AppSettings s = new AppSettings();
+            s.Proxy.Routes["a.com"] = ProxyRoutes.VpnValue;
+            AppSettings copy = s.Clone();
+            copy.Proxy.Routes["a.com"] = ProxyRoutes.ProxyValue;
+            Assert.Equal(ProxyRoutes.VpnValue, s.Proxy.Routes["a.com"]);
+        }
+
+        [Test]
+        public static void ProxyConfig_RoutesRoundtrip()
+        {
+            ProxySettings settings = new ProxySettings();
+            settings.Routes["youtube.com"] = ProxyRoutes.VpnValue;
+            ProxyConfig config = ProxyConfig.FromSettings(settings);
+            Assert.Equal(ProxyRoutes.VpnValue, config.Routes["youtube.com"]);
+            ProxySettings saved = config.ToSettings();
+            Assert.Equal(ProxyRoutes.VpnValue, saved.Routes["youtube.com"]);
+        }
+
+        [Test]
         public static void ProxyRequest_ParsesConnect()
         {
             ProxyRequest r = ProxyRequest.Parse("CONNECT example.com:443 HTTP/1.1", "");

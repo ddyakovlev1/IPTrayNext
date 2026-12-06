@@ -517,6 +517,63 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Bridge_Snapshot_GroupsByHost()
+        {
+            using (MultiEchoUpstream upstream = new MultiEchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient a = new TcpClient("127.0.0.1", bridge.Port))
+                using (TcpClient b = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(a.GetStream(), "CONNECT Example.COM:443 HTTP/1.1\r\nHost: Example.COM:443\r\n\r\n");
+                    WriteAscii(b.GetStream(), "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n");
+                    Assert.True(ReadAscii(a.GetStream()).Contains("200"));
+                    Assert.True(ReadAscii(b.GetStream()).Contains("200"));
+
+                    ProxyConnectionsSnapshot snapshot = WaitForSnapshot(
+                        bridge, s => s.Groups.Count == 1 && s.Groups[0].Connections == 2);
+                    Assert.Equal("example.com", snapshot.Groups[0].Host);
+                    Assert.Equal(2, snapshot.Groups[0].Connections);
+                    Assert.Equal(2, bridge.Status().Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_Snapshot_ExcludesInternalHosts()
+        {
+            using (EchoUpstream upstream = new EchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(), "CONNECT ipwho.is:443 HTTP/1.1\r\nHost: ipwho.is:443\r\n\r\n");
+                    Assert.True(ReadAscii(client.GetStream()).Contains("200"));
+                    Thread.Sleep(100);
+                    Assert.Equal(0, bridge.ConnectionsSnapshot().Groups.Count);
+                    Assert.Equal(0, bridge.Status().Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_InvalidHandshake_NotCounted()
+        {
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = 1, LocalPort = 0 });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(), "NOT-HTTP\r\n\r\n");
+                    Thread.Sleep(100);
+                    Assert.Equal(0, bridge.Status().Connections);
+                }
+            }
+        }
+
+        [Test]
         public static void ProxyFormModel_DirtyTracksFields()
         {
             ProxyFormModel m = new ProxyFormModel(ProxyConfig.Parse("user:pass@example.com:1080"));
@@ -830,6 +887,19 @@ namespace IPTray.Tests
         {
             return TestIo.ReadAscii(stream);
         }
+
+        private static ProxyConnectionsSnapshot WaitForSnapshot(ProxyBridge bridge, Func<ProxyConnectionsSnapshot, bool> predicate)
+        {
+            DateTime deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline)
+            {
+                ProxyConnectionsSnapshot snapshot = bridge.ConnectionsSnapshot();
+                if (predicate(snapshot))
+                    return snapshot;
+                Thread.Sleep(25);
+            }
+            throw new TimeoutException("Snapshot condition was not met");
+        }
     }
 
     internal sealed class EchoUpstream : IDisposable
@@ -859,6 +929,76 @@ namespace IPTray.Tests
                     stream.ReadTimeout = 2000;
                     byte[] buffer = new byte[4096];
                     int read = stream.Read(buffer, 0, buffer.Length);
+                    TestIo.WriteAscii(stream, "HTTP/1.1 200 Connection Established\r\n\r\n");
+                    while (true)
+                    {
+                        read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal sealed class MultiEchoUpstream : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+
+        public int Port { get; private set; }
+
+        public MultiEchoUpstream()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                        return;
                     TestIo.WriteAscii(stream, "HTTP/1.1 200 Connection Established\r\n\r\n");
                     while (true)
                     {

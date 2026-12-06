@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
@@ -152,17 +153,20 @@ namespace IPTray.Proxy
         private Thread _acceptThread;
         private volatile bool _running;
         private int _port;
-        private int _connections;
+        private int _visibleConnections;
         private volatile bool _blocked;
         private string _lastError = "";
         private Func<bool> _tunnelCheck;
         private GeoList _geo;
+        private readonly Dictionary<string, ProxyRoute> _routes = new Dictionary<string, ProxyRoute>();
+        private readonly Dictionary<long, BridgeSession> _sessions = new Dictionary<long, BridgeSession>();
+        private long _nextSessionId;
 
         public event EventHandler StatusChanged;
 
         public bool Running { get { return _running; } }
         public int Port { get { return _port; } }
-        public int Connections { get { return _connections; } }
+        public int Connections { get { lock (_gate) { return _visibleConnections; } } }
         public string LastError { get { return _lastError; } }
         public string HttpUrl { get { return "http://127.0.0.1:" + _port; } }
 
@@ -176,6 +180,24 @@ namespace IPTray.Proxy
             _config = config;
             _lastError = "";
             _blocked = false;
+            lock (_gate)
+            {
+                _routes.Clear();
+                if (config.Routes != null)
+                {
+                    foreach (KeyValuePair<string, string> pair in config.Routes)
+                    {
+                        ProxyRoute route;
+                        if (!ProxyRoutes.TryParse(pair.Value, out route))
+                            continue;
+                        string host = ProxyRoutes.NormalizeHost(pair.Key);
+                        if (host.Length == 0)
+                            continue;
+                        _routes[host] = route;
+                    }
+                }
+                ResetSessionsLocked();
+            }
             try
             {
                 _listener = new TcpListener(IPAddress.Loopback, config.LocalPort);
@@ -217,6 +239,10 @@ namespace IPTray.Proxy
                 catch { }
                 _acceptThread = null;
             }
+            lock (_gate)
+            {
+                ResetSessionsLocked();
+            }
             _port = 0;
             RaiseStatus();
         }
@@ -240,10 +266,66 @@ namespace IPTray.Proxy
             status.Blocked = _blocked;
             status.Error = _lastError ?? "";
             status.LocalPort = _port;
-            status.Connections = _connections;
+            lock (_gate)
+            {
+                status.Connections = _visibleConnections;
+            }
             status.GeoLoaded = _geo != null;
             status.GeoNote = _geo != null ? "Список RU-сетей загружен" : "Список RU-сетей не загружен";
             return status;
+        }
+
+        public ProxyConnectionsSnapshot ConnectionsSnapshot()
+        {
+            lock (_gate)
+            {
+                ProxyConnectionsSnapshot snapshot = new ProxyConnectionsSnapshot();
+                snapshot.Running = _running;
+                snapshot.Error = _lastError ?? "";
+                snapshot.RuleCount = _routes.Count;
+                snapshot.Groups = new List<ProxyConnectionGroup>();
+
+                Dictionary<string, ProxyConnectionGroup> groups = new Dictionary<string, ProxyConnectionGroup>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, long> newest = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                Dictionary<string, int> masks = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+                foreach (BridgeSession session in _sessions.Values)
+                {
+                    if (session.Internal)
+                        continue;
+
+                    ProxyConnectionGroup group;
+                    if (!groups.TryGetValue(session.Host, out group))
+                    {
+                        group = new ProxyConnectionGroup();
+                        group.Host = session.Host;
+                        group.HasRule = _routes.ContainsKey(session.Host);
+                        groups[session.Host] = group;
+                        newest[session.Host] = 0;
+                        masks[session.Host] = 0;
+                    }
+
+                    group.Connections++;
+                    masks[session.Host] = masks[session.Host] | (session.Route == ProxyRoute.Vpn ? 2 : 1);
+                    if (session.Id > newest[session.Host])
+                    {
+                        newest[session.Host] = session.Id;
+                        group.Route = session.Route;
+                    }
+                }
+
+                foreach (ProxyConnectionGroup group in groups.Values)
+                {
+                    group.Mixed = masks[group.Host] == 3;
+                    snapshot.Groups.Add(group);
+                }
+
+                snapshot.Groups.Sort(delegate(ProxyConnectionGroup left, ProxyConnectionGroup right)
+                {
+                    return StringComparer.OrdinalIgnoreCase.Compare(left.Host, right.Host);
+                });
+                return snapshot;
+            }
         }
 
         private void AcceptLoop()
@@ -267,8 +349,7 @@ namespace IPTray.Proxy
 
         private void HandleClient(TcpClient client)
         {
-            Interlocked.Increment(ref _connections);
-            RaiseStatus();
+            BridgeSession session = null;
             try
             {
                 using (client)
@@ -287,40 +368,48 @@ namespace IPTray.Proxy
                             ? string.Join("\r\n", lines, 1, lines.Length - 1)
                             : "";
                         ProxyRequest request = ProxyRequest.Parse(lines[0], headers);
+                        string host = ProxyRoutes.NormalizeHost(request.Host);
+                        bool internalHost = ProxyRoutes.IsInternalHost(host);
+                        bool ruBypass = _config.IgnoreRu && RuRouter.ShouldBypass(_geo, host);
+                        CheckTunnel();
+                        session = RegisterSession(client, host, request.Port, internalHost, ruBypass);
+                        RaiseStatus();
                         if (request.IsConnect)
-                            HandleConnect(stream, request, rest);
+                            HandleConnect(stream, request, rest, session);
                         else
-                            HandleHttp(stream, request, rest, lines);
+                            HandleHttp(stream, request, rest, lines, session);
                     }
                     catch (Exception ex)
                     {
-                        _lastError = ex.Message;
+                        if (session == null || !session.ClosedByPolicy)
+                            _lastError = ex.Message;
                         TrySend502(stream, ex.Message);
                     }
                 }
             }
             catch (Exception ex)
             {
-                _lastError = ex.Message;
+                if (session == null || !session.ClosedByPolicy)
+                    _lastError = ex.Message;
             }
             finally
             {
-                Interlocked.Decrement(ref _connections);
+                RemoveSession(session);
                 RaiseStatus();
             }
         }
 
-        private void HandleConnect(NetworkStream client, ProxyRequest request, byte[] rest)
+        private void HandleConnect(NetworkStream client, ProxyRequest request, byte[] rest, BridgeSession session)
         {
-            CheckTunnel();
             TcpClient upstream;
-            if (_config.IgnoreRu && RuRouter.ShouldBypass(_geo, request.Host))
+            if (session.Route == ProxyRoute.Vpn)
                 upstream = BridgeNet.ConnectTcp(request.Host, request.Port, 20000);
             else if (_config.Type == "socks5")
                 upstream = Socks5Client.ConnectAndAuthenticate(_config.Host, _config.Port, request.Host, request.Port, _config.Username, _config.Password, 20000);
             else
                 upstream = new HttpUpstream(_config.Host, _config.Port, _config.Username, _config.Password, 20000).Connect(request.Host, request.Port);
 
+            session.SetUpstream(upstream);
             using (upstream)
             {
                 NetworkStream up = upstream.GetStream();
@@ -342,14 +431,12 @@ namespace IPTray.Proxy
             }
         }
 
-        private void HandleHttp(NetworkStream client, ProxyRequest request, byte[] rest, string[] lines)
+        private void HandleHttp(NetworkStream client, ProxyRequest request, byte[] rest, string[] lines, BridgeSession session)
         {
-            CheckTunnel();
             TcpClient upstream;
             string requestHead;
-            bool bypass = _config.IgnoreRu && RuRouter.ShouldBypass(_geo, request.Host);
 
-            if (bypass)
+            if (session.Route == ProxyRoute.Vpn)
             {
                 upstream = BridgeNet.ConnectTcp(request.Host, request.Port, 20000);
                 requestHead = BuildRequest(request, lines, false, false);
@@ -365,6 +452,7 @@ namespace IPTray.Proxy
                 requestHead = BuildRequest(request, lines, true, true);
             }
 
+            session.SetUpstream(upstream);
             using (upstream)
             {
                 NetworkStream up = upstream.GetStream();
@@ -456,6 +544,43 @@ namespace IPTray.Proxy
                 _blocked = true;
                 throw new BridgeException("Нет туннеля Happ");
             }
+        }
+
+        private BridgeSession RegisterSession(TcpClient client, string host, int port, bool internalHost, bool ruBypass)
+        {
+            lock (_gate)
+            {
+                ProxyRoute route;
+                if (internalHost)
+                    route = ProxyRoute.Proxy;
+                else if (!_routes.TryGetValue(host, out route))
+                    route = ruBypass ? ProxyRoute.Vpn : ProxyRoute.Proxy;
+
+                BridgeSession session = new BridgeSession(++_nextSessionId, host, port, route, internalHost, client);
+                _sessions.Add(session.Id, session);
+                if (!internalHost)
+                    _visibleConnections++;
+                return session;
+            }
+        }
+
+        private void RemoveSession(BridgeSession session)
+        {
+            if (session == null)
+                return;
+            lock (_gate)
+            {
+                if (_sessions.Remove(session.Id) && !session.Internal)
+                    _visibleConnections--;
+            }
+        }
+
+        private void ResetSessionsLocked()
+        {
+            foreach (BridgeSession session in _sessions.Values)
+                session.Close();
+            _sessions.Clear();
+            _visibleConnections = 0;
         }
 
         private static string ReadHead(NetworkStream stream, out byte[] rest)
@@ -566,6 +691,69 @@ namespace IPTray.Proxy
         public void Dispose()
         {
             Stop();
+        }
+
+        private sealed class BridgeSession
+        {
+            private readonly object _sync = new object();
+
+            public long Id;
+            public string Host;
+            public int Port;
+            public ProxyRoute Route;
+            public DateTime StartedUtc;
+            public bool Internal;
+            public volatile bool ClosedByPolicy;
+            public TcpClient Client;
+            public TcpClient Upstream;
+
+            public BridgeSession(long id, string host, int port, ProxyRoute route, bool internalHost, TcpClient client)
+            {
+                Id = id;
+                Host = host;
+                Port = port;
+                Route = route;
+                Internal = internalHost;
+                Client = client;
+                StartedUtc = DateTime.UtcNow;
+            }
+
+            public void SetUpstream(TcpClient upstream)
+            {
+                lock (_sync)
+                {
+                    if (!ClosedByPolicy)
+                    {
+                        Upstream = upstream;
+                        return;
+                    }
+                }
+                CloseQuietly(upstream);
+            }
+
+            public void Close()
+            {
+                TcpClient client;
+                TcpClient upstream;
+                lock (_sync)
+                {
+                    ClosedByPolicy = true;
+                    client = Client;
+                    upstream = Upstream;
+                    Client = null;
+                    Upstream = null;
+                }
+                CloseQuietly(client);
+                CloseQuietly(upstream);
+            }
+
+            private static void CloseQuietly(TcpClient client)
+            {
+                if (client == null)
+                    return;
+                try { client.Close(); }
+                catch { }
+            }
         }
     }
 }

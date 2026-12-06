@@ -54,6 +54,7 @@ namespace IPTray.UI.Controls
             _placeholderLabel.BringToFront();
 
             LayoutBox();
+            UpdatePlaceholder();
         }
 
         public string Value
@@ -181,8 +182,12 @@ namespace IPTray.UI.Controls
             int top = (int)Math.Round(22f * k + (34f * k - _box.PreferredHeight) / 2f);
             _box.SetBounds((int)Math.Round(18f * k), top,
                 Math.Max(10, Width - (int)Math.Round(36f * k)), _box.PreferredHeight);
-            _placeholderLabel.SetBounds((int)Math.Round(18f * k), (int)Math.Round(22f * k),
-                Math.Max(10, Width - (int)Math.Round(36f * k)), (int)Math.Round(34f * k));
+            // Keep the opaque placeholder background inside the rounded field.
+            // Starting at 22px covered the top and bottom border lines and left
+            // bracket-like stubs at the rounded sides. The 30px height keeps the
+            // text vertically centered in the 34px field.
+            _placeholderLabel.SetBounds((int)Math.Round(18f * k), (int)Math.Round(24f * k),
+                Math.Max(10, Width - (int)Math.Round(36f * k)), (int)Math.Round(30f * k));
         }
 
         protected override void OnPaint(PaintEventArgs e)

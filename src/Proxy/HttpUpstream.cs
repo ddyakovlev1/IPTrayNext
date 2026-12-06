@@ -23,12 +23,22 @@ namespace IPTray.Proxy
 
         public TcpClient OpenRaw()
         {
-            return BridgeNet.ConnectTcp(_host, _port, _timeoutMs);
+            return OpenRaw(null);
+        }
+
+        public TcpClient OpenRaw(Action<TcpClient> onSocketCreated)
+        {
+            return BridgeNet.ConnectTcp(_host, _port, _timeoutMs, onSocketCreated);
         }
 
         public TcpClient Connect(string targetHost, int targetPort)
         {
-            TcpClient client = BridgeNet.ConnectTcp(_host, _port, _timeoutMs);
+            return Connect(targetHost, targetPort, null);
+        }
+
+        public TcpClient Connect(string targetHost, int targetPort, Action<TcpClient> onSocketCreated)
+        {
+            TcpClient client = BridgeNet.ConnectTcp(_host, _port, _timeoutMs, onSocketCreated);
             try
             {
                 NetworkStream stream = client.GetStream();

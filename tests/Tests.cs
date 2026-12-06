@@ -7,6 +7,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using IPTray;
 using IPTray.Net;
 using IPTray.Proxy;
@@ -476,6 +477,87 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void ProxyRoute_NormalizesHost()
+        {
+            Assert.Equal("example.com", ProxyRoutes.NormalizeHost(" Example.COM. "));
+            Assert.Equal("", ProxyRoutes.NormalizeHost("  "));
+        }
+
+        [Test]
+        public static void ProxyRoute_ParsesValues()
+        {
+            ProxyRoute route;
+            Assert.True(ProxyRoutes.TryParse("VPN", out route));
+            Assert.Equal(ProxyRoute.Vpn, route);
+            Assert.True(ProxyRoutes.TryParse("proxy", out route));
+            Assert.Equal(ProxyRoute.Proxy, route);
+            Assert.True(!ProxyRoutes.TryParse("direct", out route));
+        }
+
+        [Test]
+        public static void ProxyRoute_RecognizesInternalHosts()
+        {
+            Assert.True(ProxyRoutes.IsInternalHost("ipwho.is"));
+            Assert.True(ProxyRoutes.IsInternalHost("flagcdn.com"));
+            Assert.True(ProxyRoutes.IsInternalHost("api.ipwho.is"));
+            Assert.True(!ProxyRoutes.IsInternalHost("example.com"));
+        }
+
+        [Test]
+        public static void Settings_RoutesRoundtrip()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-routes-test.json");
+            AppSettings s = new AppSettings();
+            s.Proxy.Routes[" YouTube.com. "] = ProxyRoutes.VpnValue;
+            SettingsStore.Save(path, s);
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.Equal(1, loaded.Proxy.Routes.Count);
+            Assert.Equal(ProxyRoutes.VpnValue, loaded.Proxy.Routes["youtube.com"]);
+        }
+
+        [Test]
+        public static void Settings_LegacyProxyWithoutRoutesLoadsEmptyMap()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-legacy-proxy-routes-test.json");
+            File.WriteAllText(path,
+                "{\"proxy\":{\"enabled\":true,\"type\":\"http\",\"host\":\"legacy.example\",\"port\":8080}}");
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.Equal("legacy.example", loaded.Proxy.Host);
+            Assert.Equal(0, loaded.Proxy.Routes.Count);
+        }
+
+        [Test]
+        public static void Settings_RoutesIgnoreUnknownValue()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "iptray-routes-invalid-test.json");
+            File.WriteAllText(path, "{\"proxy\":{\"routes\":{\"a.com\":\"bogus\",\"b.com\":\"vpn\"}}}");
+            AppSettings loaded = SettingsStore.Load(path);
+            Assert.Equal(1, loaded.Proxy.Routes.Count);
+            Assert.Equal(ProxyRoutes.VpnValue, loaded.Proxy.Routes["b.com"]);
+        }
+
+        [Test]
+        public static void Settings_CloneCopiesRoutes()
+        {
+            AppSettings s = new AppSettings();
+            s.Proxy.Routes["a.com"] = ProxyRoutes.VpnValue;
+            AppSettings copy = s.Clone();
+            copy.Proxy.Routes["a.com"] = ProxyRoutes.ProxyValue;
+            Assert.Equal(ProxyRoutes.VpnValue, s.Proxy.Routes["a.com"]);
+        }
+
+        [Test]
+        public static void ProxyConfig_RoutesRoundtrip()
+        {
+            ProxySettings settings = new ProxySettings();
+            settings.Routes["youtube.com"] = ProxyRoutes.VpnValue;
+            ProxyConfig config = ProxyConfig.FromSettings(settings);
+            Assert.Equal(ProxyRoutes.VpnValue, config.Routes["youtube.com"]);
+            ProxySettings saved = config.ToSettings();
+            Assert.Equal(ProxyRoutes.VpnValue, saved.Routes["youtube.com"]);
+        }
+
+        [Test]
         public static void ProxyRequest_ParsesConnect()
         {
             ProxyRequest r = ProxyRequest.Parse("CONNECT example.com:443 HTTP/1.1", "");
@@ -535,6 +617,334 @@ namespace IPTray.Tests
                 {
                     WriteAscii(client.GetStream(), "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n");
                     Assert.True(ReadAscii(client.GetStream()).Contains("502"));
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_StopRestart_RejectsLateClient()
+        {
+            using (MultiEchoUpstream upstream = new MultiEchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            using (ManualResetEvent checkEntered = new ManualResetEvent(false))
+            using (ManualResetEvent continueCheck = new ManualResetEvent(false))
+            {
+                ProxyConfig config = new ProxyConfig
+                {
+                    Type = "http",
+                    Host = "127.0.0.1",
+                    Port = upstream.Port,
+                    LocalPort = 0
+                };
+                bridge.Start(config);
+                bridge.SetTunnelCheck(delegate
+                {
+                    checkEntered.Set();
+                    continueCheck.WaitOne(5000);
+                    return true;
+                });
+
+                using (TcpClient oldClient = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    NetworkStream oldStream = oldClient.GetStream();
+                    oldStream.ReadTimeout = 2000;
+                    WriteAscii(oldStream, "CONNECT stale.example:443 HTTP/1.1\r\nHost: stale.example:443\r\n\r\n");
+                    try
+                    {
+                        Assert.True(checkEntered.WaitOne(2000), "Request did not reach the pre-registration barrier");
+                        bridge.Stop();
+                        bridge.Start(config);
+                    }
+                    finally
+                    {
+                        continueCheck.Set();
+                    }
+
+                    byte[] response = new byte[256];
+                    int read = 0;
+                    try
+                    {
+                        read = oldStream.Read(response, 0, response.Length);
+                    }
+                    catch (IOException)
+                    {
+                    }
+                    Assert.Equal(0, read);
+                    Assert.Equal(0, bridge.ConnectionsSnapshot().Groups.Count);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_SetRoute_ClosesHandshakeInProgress()
+        {
+            using (SilentHttpUpstream upstream = new SilentHttpUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig
+                {
+                    Type = "http",
+                    Host = "127.0.0.1",
+                    Port = upstream.Port,
+                    LocalPort = 0
+                });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(),
+                        "CONNECT slow.example:443 HTTP/1.1\r\nHost: slow.example:443\r\n\r\n");
+                    WaitForSnapshot(bridge, delegate(ProxyConnectionsSnapshot snapshot)
+                    {
+                        return snapshot.Groups.Count == 1 && snapshot.Groups[0].Host == "slow.example";
+                    });
+                    Assert.True(upstream.WaitForConnection(2000), "Upstream did not accept the CONNECT handshake");
+
+                    DateTime started = DateTime.UtcNow;
+                    bridge.SetRoute("slow.example", ProxyRoute.Vpn);
+                    WaitForSnapshot(bridge, delegate(ProxyConnectionsSnapshot snapshot)
+                    {
+                        return snapshot.Groups.Count == 0;
+                    }, 1000);
+                    Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(2),
+                        "Policy close waited for the upstream handshake timeout");
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_Snapshot_GroupsByHost()
+        {
+            using (MultiEchoUpstream upstream = new MultiEchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient a = new TcpClient("127.0.0.1", bridge.Port))
+                using (TcpClient b = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(a.GetStream(), "CONNECT Example.COM:443 HTTP/1.1\r\nHost: Example.COM:443\r\n\r\n");
+                    WriteAscii(b.GetStream(), "CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n");
+                    Assert.True(ReadAscii(a.GetStream()).Contains("200"));
+                    Assert.True(ReadAscii(b.GetStream()).Contains("200"));
+
+                    ProxyConnectionsSnapshot snapshot = WaitForSnapshot(
+                        bridge, s => s.Groups.Count == 1 && s.Groups[0].Connections == 2);
+                    Assert.Equal("example.com", snapshot.Groups[0].Host);
+                    Assert.Equal(2, snapshot.Groups[0].Connections);
+                    Assert.Equal(2, bridge.Status().Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_Snapshot_ExcludesInternalHosts()
+        {
+            using (EchoUpstream upstream = new EchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(), "CONNECT ipwho.is:443 HTTP/1.1\r\nHost: ipwho.is:443\r\n\r\n");
+                    Assert.True(ReadAscii(client.GetStream()).Contains("200"));
+                    Thread.Sleep(100);
+                    Assert.Equal(0, bridge.ConnectionsSnapshot().Groups.Count);
+                    Assert.Equal(0, bridge.Status().Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_InvalidHandshake_NotCounted()
+        {
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = 1, LocalPort = 0 });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(), "NOT-HTTP\r\n\r\n");
+                    Thread.Sleep(100);
+                    Assert.Equal(0, bridge.Status().Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_EmptyConnectHost_NotRegistered()
+        {
+            using (RecordingUpstream upstream = new RecordingUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig
+                {
+                    Type = "http",
+                    Host = "127.0.0.1",
+                    Port = upstream.Port,
+                    LocalPort = 0
+                });
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(), "CONNECT :443 HTTP/1.1\r\nHost: :443\r\n\r\n");
+                    Assert.True(ReadAscii(client.GetStream()).Contains("502"));
+                    Assert.Equal(0, bridge.ConnectionsSnapshot().Groups.Count);
+                    Assert.Equal(0, upstream.Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_SetRoute_ClosesGroupAndUsesNewRoute()
+        {
+            using (RawEchoServer target = new RawEchoServer())
+            using (RecordingUpstream upstream = new RecordingUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+                    Assert.Equal(1, upstream.Connections);
+                    Assert.Equal(0, target.Connections);
+
+                    bridge.SetRoute("127.0.0.1", ProxyRoute.Vpn);
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 0);
+                }
+
+                using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(second.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                    WaitForCondition(delegate { return target.Connections == 1; });
+                    Assert.Equal(1, upstream.Connections);
+                    bridge.ResetRoute("127.0.0.1");
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 0);
+                }
+
+                using (TcpClient third = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(third.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(third.GetStream()).Contains("200"));
+                    Assert.Equal(2, upstream.Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_SetRoute_LeavesOtherGroups()
+        {
+            using (MultiEchoUpstream upstream = new MultiEchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    WriteAscii(second.GetStream(), "CONNECT 127.0.0.2:443 HTTP/1.1\r\nHost: 127.0.0.2\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+                    Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 2);
+
+                    bridge.SetRoute("127.0.0.1", ProxyRoute.Vpn);
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 1 && s.Groups[0].Host == "127.0.0.2");
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_ResetRoutes_ClearsRules()
+        {
+            using (MultiEchoUpstream upstream = new MultiEchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                bridge.SetRoute("127.0.0.1", ProxyRoute.Proxy);
+                bridge.SetRoute("127.0.0.2", ProxyRoute.Proxy);
+                Assert.Equal(2, bridge.ConnectionsSnapshot().RuleCount);
+
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                using (TcpClient third = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    WriteAscii(second.GetStream(), "CONNECT 127.0.0.2:443 HTTP/1.1\r\nHost: 127.0.0.2\r\n\r\n");
+                    WriteAscii(third.GetStream(), "CONNECT 127.0.0.3:443 HTTP/1.1\r\nHost: 127.0.0.3\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+                    Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                    Assert.True(ReadAscii(third.GetStream()).Contains("200"));
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 3);
+
+                    bridge.ResetRoutes();
+                    ProxyConnectionsSnapshot remaining = WaitForSnapshot(bridge,
+                        s => s.Groups.Count == 1 && s.Groups[0].Host == "127.0.0.3");
+                    Assert.Equal(0, remaining.RuleCount);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_ManualRouteTakesPrecedenceOverRuBypass()
+        {
+            using (RawEchoServer target = new RawEchoServer())
+            using (RecordingUpstream upstream = new RecordingUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig
+                {
+                    Type = "http",
+                    Host = "127.0.0.1",
+                    Port = upstream.Port,
+                    LocalPort = 0,
+                    IgnoreRu = true
+                });
+                bridge.SetGeoList(GeoList.Parse("127.0.0.0/8"));
+                bridge.SetRoute("127.0.0.1", ProxyRoute.Proxy);
+
+                using (TcpClient client = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(client.GetStream(),
+                        "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(client.GetStream()).Contains("200"));
+                    WaitForCondition(delegate { return upstream.Connections == 1; });
+                    Assert.Equal(0, target.Connections);
+                    ProxyConnectionGroup group = WaitForSnapshot(bridge, s => s.Groups.Count == 1).Groups[0];
+                    Assert.Equal(ProxyRoute.Proxy, group.Route);
+                    Assert.True(group.HasRule);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_Snapshot_MarksMixedRoutes()
+        {
+            using (RawEchoServer target = new RawEchoServer())
+            using (RecordingUpstream upstream = new RecordingUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig
+                {
+                    Type = "http",
+                    Host = "127.0.0.1",
+                    Port = upstream.Port,
+                    LocalPort = 0,
+                    IgnoreRu = true
+                });
+                bridge.SetGeoList(GeoList.Parse("127.0.0.0/8"));
+
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+
+                    bridge.SetGeoList(GeoList.Parse(""));
+                    using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                    {
+                        WriteAscii(second.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                        Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                        ProxyConnectionsSnapshot snapshot = WaitForSnapshot(
+                            bridge, s => s.Groups.Count == 1 && s.Groups[0].Connections == 2);
+                        Assert.True(snapshot.Groups[0].Mixed);
+                    }
                 }
             }
         }
@@ -760,6 +1170,19 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Coordinator_SaveProxyConfig_PreservesRoutes()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator coordinator = Fakes.Make(calls);
+            coordinator.Settings.Proxy.Routes["youtube.com"] = ProxyRoutes.VpnValue;
+
+            ProxyConfig config = ProxyConfig.Parse("user:pass@new.example.com:1080");
+            Assert.True(coordinator.SaveProxyConfig(config, false));
+            Assert.Equal(ProxyRoutes.VpnValue, coordinator.Settings.Proxy.Routes["youtube.com"]);
+            Assert.Equal(ProxyRoutes.VpnValue, config.Routes["youtube.com"]);
+        }
+
+        [Test]
         public static void WfpPlan_DnsPermitHasAppIdAndPort()
         {
             IReadOnlyList<WfpFilterSpec> plan = WfpFilterPlan.Build(100, 1, new[] { @"C:\Happ\happd.exe" });
@@ -834,6 +1257,231 @@ namespace IPTray.Tests
             {
                 f.Value = "secret";
                 Assert.Equal('\u25CF', f.PasswordCharForTest);
+            }
+        }
+
+        [Test]
+        public static void TextField_PlaceholderKeepsRoundedBorderVisible()
+        {
+            using (Form host = new Form())
+            using (TextField field = new TextField { LabelText = "ПОИСК", Placeholder = "x" })
+            {
+                host.FormBorderStyle = FormBorderStyle.None;
+                host.BackColor = Tokens.Bg;
+                host.ClientSize = new Size(480, 120);
+                field.SetBounds(16, 20, 448, 72);
+                host.Controls.Add(field);
+                host.Show();
+                Application.DoEvents();
+
+                float k = field.DeviceDpi / 96f;
+                using (Bitmap bmp = new Bitmap(host.Width, host.Height))
+                {
+                    host.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                    int sampleX = field.Left + field.Width / 2;
+                    int top = field.Top + (int)Math.Floor(21f * k);
+                    int bottom = field.Top + (int)Math.Ceiling(24f * k);
+                    int maxRed = 0;
+                    for (int y = top; y <= bottom && y < bmp.Height; y++)
+                        maxRed = Math.Max(maxRed, bmp.GetPixel(sampleX, y).R);
+                    Assert.True(maxRed >= 0x50,
+                        "Placeholder label covered the field's top border (max red " + maxRed + ")");
+                }
+                host.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionText_CountPlural()
+        {
+            Assert.Equal("1 соединение", ConnectionText.Count(1));
+            Assert.Equal("2 соединения", ConnectionText.Count(2));
+            Assert.Equal("5 соединений", ConnectionText.Count(5));
+            Assert.Equal("11 соединений", ConnectionText.Count(11));
+            Assert.Equal("21 соединение", ConnectionText.Count(21));
+            Assert.Equal("-2147483648 соединений", ConnectionText.Count(int.MinValue));
+        }
+
+        [Test]
+        public static void ConnectionText_MatchesSearch()
+        {
+            Assert.True(ConnectionText.Matches("youtube.com", "YouTube"));
+            Assert.True(ConnectionText.Matches("youtube.com", "  you  "));
+            Assert.True(ConnectionText.Matches("github.com", ""));
+            Assert.True(!ConnectionText.Matches("github.com", "YouTube"));
+        }
+
+        [Test]
+        public static void ConnectionsForm_ActiveGroupsRemainVisibleWithErrors()
+        {
+            bool providerThrows = false;
+            ProxyConnectionGroup group = new ProxyConnectionGroup
+            {
+                Host = "healthy.example",
+                Connections = 2,
+                Route = ProxyRoute.Proxy
+            };
+            ProxyConnectionsSnapshot initial = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                Groups = new List<ProxyConnectionGroup> { group }
+            };
+
+            using (ConnectionsForm form = new ConnectionsForm(delegate
+            {
+                if (providerThrows)
+                    throw new InvalidOperationException("snapshot source unavailable");
+                return initial;
+            }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+
+                ProxyConnectionsSnapshot errorSnapshot = new ProxyConnectionsSnapshot
+                {
+                    Running = true,
+                    Error = "one request failed",
+                    Groups = new List<ProxyConnectionGroup> { group }
+                };
+                typeof(ConnectionsForm)
+                    .GetMethod("ApplySnapshot", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(form, new object[] { errorSnapshot });
+                Application.DoEvents();
+
+                Control list = (Control)typeof(ConnectionsForm)
+                    .GetField("_list", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                Label hint = (Label)typeof(ConnectionsForm)
+                    .GetField("_hint", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                Assert.True(list.Visible);
+                Assert.Equal(1, list.Controls.Count);
+                Assert.True(hint.Text.Contains("one request failed"));
+
+                providerThrows = true;
+                typeof(ConnectionsForm)
+                    .GetMethod("RefreshSnapshot", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .Invoke(form, null);
+                Application.DoEvents();
+
+                Assert.True(list.Visible);
+                Assert.Equal(1, list.Controls.Count);
+                Assert.True(hint.Text.Contains("snapshot source unavailable"));
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionsForm_ListClipsRowsToRoundedCard()
+        {
+            ProxyConnectionsSnapshot snapshot = new ProxyConnectionsSnapshot
+            {
+                Running = true,
+                Groups = new List<ProxyConnectionGroup>
+                {
+                    new ProxyConnectionGroup
+                    {
+                        Host = "rounded.example",
+                        Connections = 1,
+                        Route = ProxyRoute.Proxy
+                    }
+                }
+            };
+            using (ConnectionsForm form = new ConnectionsForm(delegate { return snapshot; }, null, null, null))
+            {
+                form.Show();
+                Application.DoEvents();
+                Control list = (Control)typeof(ConnectionsForm)
+                    .GetField("_list", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                    .GetValue(form);
+                Assert.True(list.Region != null);
+                Assert.Equal(1, list.Controls.Count);
+                using (Graphics graphics = list.CreateGraphics())
+                {
+                    Assert.True(!list.Region.IsVisible(new Point(0, 0), graphics));
+                    Assert.True(list.Region.IsVisible(new Point(list.Width / 2, 1), graphics));
+                }
+                form.Close();
+            }
+        }
+
+        [Test]
+        public static void ConnectionRow_HoverRemainsActiveOverChildControls()
+        {
+            Point originalCursor = Cursor.Position;
+            try
+            {
+                using (Form form = new Form())
+                using (ConnectionRow row = new ConnectionRow(
+                    new ProxyConnectionGroup { Host = "hover.example", Connections = 1, Route = ProxyRoute.Proxy },
+                    null,
+                    null))
+                {
+                    form.StartPosition = FormStartPosition.Manual;
+                    form.Location = new Point(40, 40);
+                    form.ClientSize = new Size(500, 100);
+                    form.ShowInTaskbar = false;
+                    row.SetBounds(0, 0, 400, 60);
+                    form.Controls.Add(row);
+                    form.Show();
+                    Application.DoEvents();
+
+                    Control route = (Control)typeof(ConnectionRow)
+                        .GetField("_route", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                        .GetValue(row);
+                    AnimatedFloat hover = (AnimatedFloat)typeof(ConnectionRow)
+                        .GetField("_hover", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                        .GetValue(row);
+                    int childEntered = 0;
+                    route.MouseEnter += delegate { childEntered++; };
+                    Cursor.Position = route.PointToScreen(new Point(route.Width / 2, route.Height / 2));
+                    Application.DoEvents();
+                    typeof(ConnectionRow)
+                        .GetMethod("OnMouseEnter", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                        .Invoke(row, new object[] { EventArgs.Empty });
+                    typeof(Control)
+                        .GetMethod("OnMouseEnter", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                        .Invoke(route, new object[] { EventArgs.Empty });
+                    typeof(ConnectionRow)
+                        .GetMethod("OnMouseLeave", global::System.Reflection.BindingFlags.NonPublic | global::System.Reflection.BindingFlags.Instance)
+                        .Invoke(row, new object[] { EventArgs.Empty });
+
+                    DateTime deadline = DateTime.UtcNow.AddMilliseconds(500);
+                    while (DateTime.UtcNow < deadline && hover.Value < 0.9f)
+                    {
+                        Application.DoEvents();
+                        Thread.Sleep(10);
+                    }
+                    Assert.True(hover.Value >= 0.9f,
+                        "hover=" + hover.Value + ", childEntered=" + childEntered +
+                        ", cursor=" + Cursor.Position + ", route=" + route.RectangleToScreen(route.ClientRectangle));
+                    form.Close();
+                }
+            }
+            finally
+            {
+                Cursor.Position = originalCursor;
+            }
+        }
+
+        private sealed class TestSegment : SegmentedControl
+        {
+            public void Press(Keys key)
+            {
+                OnKeyDown(new KeyEventArgs(key));
+            }
+        }
+
+        [Test]
+        public static void SegmentedControl_KeyboardMovesSelection()
+        {
+            using (TestSegment control = new TestSegment())
+            {
+                control.Options = new string[] { "Прокси", "ВПН" };
+                control.Press(Keys.Right);
+                Assert.Equal(1, control.SelectedIndex);
+                control.Press(Keys.Left);
+                Assert.Equal(0, control.SelectedIndex);
             }
         }
 
@@ -942,6 +1590,35 @@ namespace IPTray.Tests
         {
             return TestIo.ReadAscii(stream);
         }
+
+        private static ProxyConnectionsSnapshot WaitForSnapshot(
+            ProxyBridge bridge,
+            Func<ProxyConnectionsSnapshot, bool> predicate,
+            int timeoutMs = 3000)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                ProxyConnectionsSnapshot snapshot = bridge.ConnectionsSnapshot();
+                if (predicate(snapshot))
+                    return snapshot;
+                Thread.Sleep(25);
+            }
+            throw new TimeoutException("Snapshot condition was not met");
+        }
+
+        private static void WaitForCondition(Func<bool> predicate, int timeoutMs = 3000)
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            while (DateTime.UtcNow < deadline)
+            {
+                if (predicate())
+                    return;
+                Thread.Sleep(10);
+            }
+            if (!predicate())
+                throw new TimeoutException("Condition was not met");
+        }
     }
 
     internal sealed class EchoUpstream : IDisposable
@@ -975,6 +1652,293 @@ namespace IPTray.Tests
                     while (true)
                     {
                         read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal sealed class MultiEchoUpstream : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+
+        public int Port { get; private set; }
+
+        public MultiEchoUpstream()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                        return;
+                    TestIo.WriteAscii(stream, "HTTP/1.1 200 Connection Established\r\n\r\n");
+                    while (true)
+                    {
+                        read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal sealed class RecordingUpstream : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+        private int _connections;
+
+        public int Port { get; private set; }
+        public int Connections { get { return Interlocked.CompareExchange(ref _connections, 0, 0); } }
+
+        public RecordingUpstream()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Interlocked.Increment(ref _connections);
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                        return;
+                    TestIo.WriteAscii(stream, "HTTP/1.1 200 Connection Established\r\n\r\n");
+                    while (true)
+                    {
+                        read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal sealed class SilentHttpUpstream : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+        private readonly ManualResetEvent _accepted = new ManualResetEvent(false);
+        private int _connections;
+
+        public int Port { get; private set; }
+        public int Connections { get { return Interlocked.CompareExchange(ref _connections, 0, 0); } }
+
+        public SilentHttpUpstream()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        public bool WaitForConnection(int timeoutMs)
+        {
+            return _accepted.WaitOne(timeoutMs);
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Interlocked.Increment(ref _connections);
+                _accepted.Set();
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 30000;
+                    byte[] buffer = new byte[4096];
+                    while (stream.Read(buffer, 0, buffer.Length) > 0)
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+            try { _thread.Join(1000); }
+            catch { }
+            _accepted.Dispose();
+        }
+    }
+
+    internal sealed class RawEchoServer : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+        private int _connections;
+
+        public int Port { get; private set; }
+        public int Connections { get { return Interlocked.CompareExchange(ref _connections, 0, 0); } }
+
+        public RawEchoServer()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Interlocked.Increment(ref _connections);
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    while (true)
+                    {
+                        int read = stream.Read(buffer, 0, buffer.Length);
                         if (read <= 0)
                             break;
                         stream.Write(buffer, 0, read);

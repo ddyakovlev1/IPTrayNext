@@ -17,8 +17,10 @@ namespace IPTray.UI.Controls
         public SegmentedControl()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.Selectable, true);
             Height = 32;
+            TabStop = true;
             Font = Theme.Px(13f, FontWeight.Medium);
             BackColor = Tokens.Bg;
             Cursor = Cursors.Hand;
@@ -98,6 +100,43 @@ namespace IPTray.UI.Controls
             SelectedIndex = HitTest(e.X);
         }
 
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Left || key == Keys.Right || key == Keys.Space || key == Keys.Enter)
+                return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            Theme.NoteKeyboard();
+            Invalidate();
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right)
+            {
+                if (_options.Length > 0)
+                    SelectedIndex += e.KeyCode == Keys.Left ? -1 : 1;
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter)
+            {
+                e.Handled = true;
+            }
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            Invalidate();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -136,6 +175,14 @@ namespace IPTray.UI.Controls
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                     TextFormatFlags.SingleLine | TextFormatFlags.NoPadding |
                     TextFormatFlags.NoPrefix);
+            }
+
+            if (Focused)
+            {
+                using (GraphicsPath ring = Theme.RoundRect(
+                    new RectangleF(1.5f * k, 1.5f * k, Width - 3f * k, Height - 3f * k),
+                    Math.Max(0f, Tokens.RadiusMd * k - 1.5f * k)))
+                    Theme.DrawFocusRing(g, ring, 2.5f * k);
             }
         }
 

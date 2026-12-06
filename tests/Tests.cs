@@ -296,6 +296,20 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void AppController_TrayWarning_LongIpFitsTooltip()
+        {
+            FakeTray tray = new FakeTray();
+            AppController c = new AppController(
+                new FakeIpClient(new IpInfo { Ip = "2001:0db8:85a3:0000:0000:8a2e:0370:7334" }),
+                new FakePing(24), new FakePanel(), tray, delegate { return null; });
+            c.RefreshAll();
+            c.WaitForIdle(2000);
+            WaitUntil(delegate { return tray.LastTooltip.Contains("прокси выключен"); }, 2000);
+            Assert.True(tray.LastTooltip.Length <= 63, "tooltip length " + tray.LastTooltip.Length);
+            c.Dispose();
+        }
+
+        [Test]
         public static void AppController_TrayWarning_MissingFlagUsesBadgedAppIcon()
         {
             FakeTray tray = new FakeTray();

@@ -24,6 +24,8 @@
 - Proxy off before the first IP response: the globe icon must carry the badge.
 - Proxy toggled while the panel is closed: the tray must update without waiting for an IP refresh.
 - IP unknown or empty: the tooltip must not end with a dangling separator.
+- Long IPv6 address with the warning suffix: the tooltip must stay within
+  `NotifyIcon.Text`'s 63-character limit.
 - Flag file missing or unreadable: fallback globe icon must still carry the badge.
 - Repeated proxy toggles: `RefreshTrayIcon` must skip identical icon/tooltip work.
 
@@ -246,6 +248,20 @@ public static void AppController_TrayWarning_EmptyIpHasNoDanglingSeparator()
 }
 
 [Test]
+public static void AppController_TrayWarning_LongIpFitsTooltip()
+{
+    FakeTray tray = new FakeTray();
+    AppController c = new AppController(
+        new FakeIpClient(new IpInfo { Ip = "2001:0db8:85a3:0000:0000:8a2e:0370:7334" }),
+        new FakePing(24), new FakePanel(), tray, delegate { return null; });
+    c.RefreshAll();
+    c.WaitForIdle(2000);
+    WaitUntil(delegate { return tray.LastTooltip.Contains("прокси выключен"); }, 2000);
+    Assert.True(tray.LastTooltip.Length <= 63, "tooltip length " + tray.LastTooltip.Length);
+    c.Dispose();
+}
+
+[Test]
 public static void AppController_TrayWarning_MissingFlagUsesBadgedAppIcon()
 {
     FakeTray tray = new FakeTray();
@@ -331,12 +347,17 @@ git commit -m "feat: refresh tray warning with proxy state"
 **Files:**
 - No source changes.
 
-- [ ] **Step 1: Build, test, replace the installed exe, and restart**
+- [x] **Step 1: Build, test, replace the installed exe, and restart**
 
 Run: `cmd /c update.bat`
 Expected: `update.log` ends with `DONE`, all tests pass, and `%LOCALAPPDATA%\Programs\IPTrayNext\IPTrayNext.exe` is replaced.
 
-- [ ] **Step 2: Verify the installed binary matches the build**
+Note: `update.bat` reached the copy step but the installed app was running elevated
+through the `IPTrayNext` scheduled task, so Windows denied replacing the file.
+The task was ended, the built exe copied manually, and the app restarted with
+`schtasks /run /tn IPTrayNext`; the hashes are identical.
+
+- [x] **Step 2: Verify the installed binary matches the build**
 
 Run:
 
@@ -348,10 +369,10 @@ Get-Process IPTrayNext | Select-Object Id, ProcessName
 
 Expected: two identical SHA-256 values and one running `IPTrayNext` process.
 
-- [ ] **Step 3: Render a visual preview of both icon variants**
+- [x] **Step 3: Render a visual preview of both icon variants**
 
 Load the built assembly, export `Theme.AppIcon(false)` and `Theme.AppIcon(true)` at 32×32 and enlarged 4×, plus the current flag icon with and without badge if a cached flag exists. Inspect the PNG: red circle in the right-bottom corner, white exclamation visible, flag/globe still recognizable at 16×16.
 
-- [ ] **Step 4: Report the result**
+- [x] **Step 4: Report the result**
 
 Tell the user the exact install path, that proxy is currently on/off, and how to see the badge: turn the proxy switch off. Do not change the user's proxy setting during verification.

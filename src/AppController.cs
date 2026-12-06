@@ -259,14 +259,25 @@ namespace IPTray
             if (icon == null)
                 icon = Theme.AppIcon(warning);
 
-            string tooltip = "IP Tray Next";
-            if (ip.Length > 0)
-                tooltip += " · " + ip;
-            if (warning)
-                tooltip += " · прокси выключен";
-
             _tray.SetIcon(icon);
-            _tray.SetTooltip(tooltip);
+            _tray.SetTooltip(BuildTooltip(ip, warning));
+        }
+
+        private static string BuildTooltip(string ip, bool warning)
+        {
+            // NotifyIcon.Text rejects strings longer than 63 characters.
+            string text = "IP Tray Next";
+            if (ip.Length > 0)
+                text += " · " + ip;
+            if (warning)
+                text += " · прокси выключен";
+            if (text.Length > 63)
+            {
+                text = "IP Tray Next";
+                if (warning)
+                    text += " · прокси выключен";
+            }
+            return text.Length > 63 ? text.Substring(0, 63) : text;
         }
 
         private void Render()

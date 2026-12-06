@@ -866,6 +866,18 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Coordinator_SaveProxyConfig_PreservesRoutes()
+        {
+            List<string> calls = new List<string>();
+            AppCoordinator coordinator = Fakes.Make(calls);
+            coordinator.Settings.Proxy.Routes["youtube.com"] = ProxyRoutes.VpnValue;
+
+            ProxyConfig config = ProxyConfig.Parse("user:pass@new.example.com:1080");
+            Assert.True(coordinator.SaveProxyConfig(config, false));
+            Assert.Equal(ProxyRoutes.VpnValue, coordinator.Settings.Proxy.Routes["youtube.com"]);
+        }
+
+        [Test]
         public static void WfpPlan_DnsPermitHasAppIdAndPort()
         {
             IReadOnlyList<WfpFilterSpec> plan = WfpFilterPlan.Build(100, 1, new[] { @"C:\Happ\happd.exe" });

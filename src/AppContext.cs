@@ -26,6 +26,7 @@ namespace IPTray
         private readonly SystemProxy _systemProxy;
         private readonly AppCoordinator _coordinator;
         private ProxyForm _proxyForm;
+        private ConnectionsForm _connectionsForm;
         private TrayMenuForm _menu;
         private global::System.Windows.Forms.Timer _killTimer;
         private readonly object _gate = new object();
@@ -296,10 +297,70 @@ namespace IPTray
             _proxyForm.SaveRequested += OnProxySave;
             _proxyForm.TestRequested += OnProxyTest;
             _proxyForm.TimezoneChanged += OnTimezoneChanged;
-            _proxyForm.ClosedEvent += delegate { _proxyForm = null; };
+            _proxyForm.ConnectionsRequested += delegate { OpenConnectionsWindow(); };
+            _proxyForm.ClosedEvent += delegate
+            {
+                CloseConnectionsWindow();
+                _proxyForm = null;
+            };
             _panel.HidePanel();
             _proxyForm.Show();
             _proxyForm.Activate();
+        }
+
+        private void OpenConnectionsWindow()
+        {
+            if (_proxyForm == null || _proxyForm.IsDisposed)
+                return;
+            if (_connectionsForm != null && !_connectionsForm.IsDisposed)
+            {
+                _connectionsForm.Activate();
+                return;
+            }
+            _connectionsForm = new ConnectionsForm(
+                delegate { return _proxyBridge.ConnectionsSnapshot(); },
+                SetConnectionRoute,
+                ResetConnectionRoute,
+                ResetConnectionRoutes);
+            _connectionsForm.FormClosed += delegate { _connectionsForm = null; };
+            _connectionsForm.Show(_proxyForm);
+        }
+
+        private void CloseConnectionsWindow()
+        {
+            ConnectionsForm form = _connectionsForm;
+            _connectionsForm = null;
+            if (form == null || form.IsDisposed)
+                return;
+            form.Close();
+            form.Dispose();
+        }
+
+        private void SetConnectionRoute(string host, ProxyRoute route)
+        {
+            string key = ProxyRoutes.NormalizeHost(host);
+            if (key.Length == 0)
+                return;
+            _proxyBridge.SetRoute(key, route);
+            _settings.Proxy.Routes[key] = ProxyRoutes.ToValue(route);
+            SaveSettings();
+        }
+
+        private void ResetConnectionRoute(string host)
+        {
+            string key = ProxyRoutes.NormalizeHost(host);
+            if (key.Length == 0)
+                return;
+            _proxyBridge.ResetRoute(key);
+            _settings.Proxy.Routes.Remove(key);
+            SaveSettings();
+        }
+
+        private void ResetConnectionRoutes()
+        {
+            _proxyBridge.ResetRoutes();
+            _settings.Proxy.Routes.Clear();
+            SaveSettings();
         }
 
         private void ToggleProxy()
@@ -419,7 +480,14 @@ namespace IPTray
 
         private void SaveSettings()
         {
-            SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+            try
+            {
+                SettingsStore.Save(AppPaths.Default.SettingsPath, _settings);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Не удалось сохранить настройки", ex);
+            }
         }
 
         private void OnIpUpdated(IpInfo info)
@@ -552,6 +620,7 @@ namespace IPTray
         {
             if (_proxyForm != null && !_proxyForm.TryClose())
                 return;
+            CloseConnectionsWindow();
             _coordinator.Shutdown();
             if (_killTimer != null)
             {
@@ -580,6 +649,7 @@ namespace IPTray
 
         protected override void ExitThreadCore()
         {
+            CloseConnectionsWindow();
             if (_coordinator != null)
                 _coordinator.Shutdown();
             if (_proxyForm != null)

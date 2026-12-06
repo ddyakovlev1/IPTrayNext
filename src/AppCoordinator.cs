@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using IPTray.Net;
 using IPTray.Proxy;
 using IPTray.Security;
@@ -324,8 +325,13 @@ namespace IPTray
 
         private void SaveConfig(ProxyConfig config, bool enabled)
         {
+            Dictionary<string, string> routes = _settings.Proxy.Routes;
             _settings.Proxy = config.ToSettings();
+            _settings.Proxy.Routes = routes ?? new Dictionary<string, string>();
             _settings.Proxy.Enabled = enabled;
+            // ProxyFormModel.Gather() never edits routes, so the config passed to
+            // StartProxy would otherwise carry an empty or stale map.
+            config.Routes = new Dictionary<string, string>(_settings.Proxy.Routes);
             _save();
         }
 

@@ -22,12 +22,32 @@ namespace IPTray.Proxy
             return result;
         }
 
-        public static TcpClient ConnectAndAuthenticate(string proxyHost, int proxyPort, string targetHost, int targetPort, string username, string password, int timeoutMs)
+        public static TcpClient ConnectAndAuthenticate(
+            string proxyHost,
+            int proxyPort,
+            string targetHost,
+            int targetPort,
+            string username,
+            string password,
+            int timeoutMs)
+        {
+            return ConnectAndAuthenticate(proxyHost, proxyPort, targetHost, targetPort, username, password, timeoutMs, null);
+        }
+
+        public static TcpClient ConnectAndAuthenticate(
+            string proxyHost,
+            int proxyPort,
+            string targetHost,
+            int targetPort,
+            string username,
+            string password,
+            int timeoutMs,
+            Action<TcpClient> onSocketCreated)
         {
             TcpClient client = null;
             try
             {
-                client = BridgeNet.ConnectTcp(proxyHost, proxyPort, timeoutMs);
+                client = BridgeNet.ConnectTcp(proxyHost, proxyPort, timeoutMs, onSocketCreated);
                 NetworkStream stream = client.GetStream();
                 stream.ReadTimeout = timeoutMs;
                 stream.WriteTimeout = timeoutMs;
@@ -119,9 +139,16 @@ namespace IPTray.Proxy
     {
         public static TcpClient ConnectTcp(string host, int port, int timeoutMs)
         {
+            return ConnectTcp(host, port, timeoutMs, null);
+        }
+
+        public static TcpClient ConnectTcp(string host, int port, int timeoutMs, Action<TcpClient> onSocketCreated)
+        {
             TcpClient client = new TcpClient();
             try
             {
+                if (onSocketCreated != null)
+                    onSocketCreated(client);
                 IAsyncResult result = client.BeginConnect(host, port, null, null);
                 if (!result.AsyncWaitHandle.WaitOne(timeoutMs))
                     throw new BridgeException("Не удалось подключиться к " + host + ":" + port);

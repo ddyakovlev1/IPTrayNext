@@ -11,9 +11,9 @@ namespace IPTray.UI
     {
         public static string Count(int connections)
         {
-            int n = Math.Abs(connections);
-            int mod100 = n % 100;
-            int mod10 = n % 10;
+            long n = Math.Abs((long)connections);
+            long mod100 = n % 100;
+            long mod10 = n % 10;
             string word;
             if (mod100 >= 11 && mod100 <= 14)
                 word = "соединений";
@@ -59,12 +59,16 @@ namespace IPTray.UI
             _route = new SegmentedControl();
             _route.Options = new string[] { "Прокси", "ВПН" };
             _route.SelectedIndexChanged += delegate { RouteChanged(); };
+            _route.MouseEnter += ChildMouseEnter;
+            _route.MouseLeave += ChildMouseLeave;
             Controls.Add(_route);
 
             _reset = new IconButton();
             _reset.Icon = LucideIcon.RotateCcw;
             _reset.ToolTip = "Сбросить правило";
             _reset.Click += delegate { ResetClicked(); };
+            _reset.MouseEnter += ChildMouseEnter;
+            _reset.MouseLeave += ChildMouseLeave;
             Controls.Add(_reset);
 
             UpdateGroup(group);
@@ -91,13 +95,13 @@ namespace IPTray.UI
 
         protected override void OnMouseEnter(EventArgs e)
         {
-            _hover.To(1f, Tokens.DurationHover);
+            SetHover(true);
             base.OnMouseEnter(e);
         }
 
         protected override void OnMouseLeave(EventArgs e)
         {
-            _hover.To(0f, Tokens.DurationHover);
+            RefreshHover();
             base.OnMouseLeave(e);
         }
 
@@ -165,6 +169,27 @@ namespace IPTray.UI
             Action<string> handler = _ruleReset;
             if (handler != null)
                 handler(_group.Host);
+        }
+
+        private void ChildMouseEnter(object sender, EventArgs e)
+        {
+            SetHover(true);
+        }
+
+        private void ChildMouseLeave(object sender, EventArgs e)
+        {
+            RefreshHover();
+        }
+
+        private void RefreshHover()
+        {
+            Point point = PointToClient(Cursor.Position);
+            SetHover(ClientRectangle.Contains(point));
+        }
+
+        private void SetHover(bool hovered)
+        {
+            _hover.To(hovered ? 1f : 0f, Tokens.DurationHover);
         }
 
         protected override void Dispose(bool disposing)

@@ -27,6 +27,7 @@ namespace IPTray.UI
         private readonly Label _headerTitle;
         private readonly IconButton _closeIcon;
         private readonly Card _list;
+        private Region _listRegion;
         private readonly ConnectionEmptyState _empty;
         private readonly Label _hint;
         private readonly Label _rules;
@@ -39,6 +40,8 @@ namespace IPTray.UI
         private readonly List<string> _rowOrder = new List<string>();
         private bool _dragging;
         private Point _dragOffset;
+        private string _snapshotError = "";
+        private bool _snapshotErrorInHint;
 
         public ConnectionsForm(
             Func<ProxyConnectionsSnapshot> snapshotProvider,
@@ -91,8 +94,13 @@ namespace IPTray.UI
             _list.SetBounds(S(16), S(96), S(448), S(320));
             _list.AutoScroll = true;
             _list.HandleCreated += delegate { ApplyListTheme(); };
-            _list.ClientSizeChanged += delegate { LayoutRows(); };
+            _list.ClientSizeChanged += delegate
+            {
+                LayoutRows();
+                ApplyListRegion();
+            };
             Controls.Add(_list);
+            ApplyListRegion();
 
             _empty = new ConnectionEmptyState();
             _empty.SetBounds(S(16), S(96), S(448), S(320));
@@ -134,7 +142,10 @@ namespace IPTray.UI
             _messageTimer.Tick += delegate
             {
                 _messageTimer.Stop();
-                _hint.Text = HintText;
+                if (_rows.Count > 0 && !string.IsNullOrEmpty(_snapshotError))
+                    ShowSnapshotError(_snapshotError);
+                else
+                    RestoreHint();
             };
         }
 
@@ -151,10 +162,22 @@ namespace IPTray.UI
             }
             catch (Exception ex)
             {
-                ShowEmpty("Ошибка подключений",
-                    string.IsNullOrEmpty(ex.Message)
-                        ? "Не удалось получить состояние моста."
-                        : ex.Message);
+                string error = string.IsNullOrEmpty(ex.Message)
+                    ? "Не удалось получить состояние моста."
+                    : ex.Message;
+                if (_rows.Count > 0)
+                {
+                    _snapshotError = error;
+                    _list.Visible = true;
+                    _empty.Visible = false;
+                    ShowSnapshotError(error);
+                }
+                else
+                {
+                    _snapshotError = "";
+                    _snapshotErrorInHint = false;
+                    ShowEmpty("Ошибка подключений", error);
+                }
             }
         }
 
@@ -165,6 +188,31 @@ namespace IPTray.UI
             _rules.Visible = hasRules;
             _reset.Visible = hasRules;
 
+            List<ProxyConnectionGroup> groups = snapshot.Groups ?? new List<ProxyConnectionGroup>();
+            if (groups.Count > 0)
+            {
+                UpdateRows(groups);
+                _list.Visible = true;
+                _empty.Visible = false;
+                _snapshotError = snapshot.Error ?? "";
+                if (_snapshotError.Length > 0)
+                {
+                    ShowSnapshotError(_snapshotError);
+                }
+                else if (_snapshotErrorInHint)
+                {
+                    _snapshotErrorInHint = false;
+                    if (!_messageTimer.Enabled)
+                        RestoreHint();
+                }
+                return;
+            }
+
+            UpdateRows(groups);
+            _snapshotError = "";
+            _snapshotErrorInHint = false;
+            if (!_messageTimer.Enabled)
+                RestoreHint();
             if (!string.IsNullOrEmpty(snapshot.Error))
             {
                 ShowEmpty("Ошибка моста", snapshot.Error);
@@ -176,17 +224,8 @@ namespace IPTray.UI
                 return;
             }
 
-            List<ProxyConnectionGroup> groups = snapshot.Groups;
-            if (groups == null || groups.Count == 0)
-            {
-                ShowEmpty("Нет активных подключений",
-                    "Подключения появятся, когда приложение начнёт ходить через прокси");
-                return;
-            }
-
-            _list.Visible = true;
-            _empty.Visible = false;
-            UpdateRows(groups);
+            ShowEmpty("Нет активных подключений",
+                "Подключения появятся, когда приложение начнёт ходить через прокси");
         }
 
         private void UpdateRows(List<ProxyConnectionGroup> groups)
@@ -251,6 +290,20 @@ namespace IPTray.UI
             _empty.Visible = true;
         }
 
+        private void ShowSnapshotError(string error)
+        {
+            _snapshotErrorInHint = true;
+            _messageTimer.Stop();
+            _hint.Text = "Ошибка: " + error;
+            _hint.ForeColor = Tokens.Warning;
+        }
+
+        private void RestoreHint()
+        {
+            _hint.Text = HintText;
+            _hint.ForeColor = Tokens.Ink2;
+        }
+
         private void RowRouteChanged(string host, ProxyRoute route)
         {
             Action<string, ProxyRoute> handler = _routeChanged;
@@ -294,6 +347,27 @@ namespace IPTray.UI
             }
             catch
             {
+            }
+        }
+
+        private void ApplyListRegion()
+        {
+            if (_listRegion != null)
+            {
+                _list.Region = null;
+                _listRegion.Dispose();
+                _listRegion = null;
+            }
+            if (_list == null || _list.Width <= 0 || _list.Height <= 0)
+                return;
+
+            float k = _list.DeviceDpi / 96f;
+            using (GraphicsPath path = Theme.RoundRect(
+                new RectangleF(0.5f, 0.5f, _list.Width - 1f, _list.Height - 1f),
+                Tokens.RadiusLg * k))
+            {
+                _listRegion = new Region(path);
+                _list.Region = _listRegion;
             }
         }
 
@@ -341,6 +415,17 @@ namespace IPTray.UI
             _messageTimer.Stop();
             _messageTimer.Dispose();
             base.OnFormClosed(e);
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _listRegion != null)
+            {
+                _list.Region = null;
+                _listRegion.Dispose();
+                _listRegion = null;
+            }
+            base.Dispose(disposing);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)

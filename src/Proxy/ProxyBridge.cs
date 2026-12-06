@@ -148,10 +148,12 @@ namespace IPTray.Proxy
     public sealed class ProxyBridge : IDisposable
     {
         private readonly object _gate = new object();
+        private readonly object _lifecycleGate = new object();
         private ProxyConfig _config;
         private TcpListener _listener;
         private Thread _acceptThread;
         private volatile bool _running;
+        private long _runGeneration;
         private int _port;
         private int _visibleConnections;
         private volatile bool _blocked;
@@ -160,6 +162,7 @@ namespace IPTray.Proxy
         private GeoList _geo;
         private readonly Dictionary<string, ProxyRoute> _routes = new Dictionary<string, ProxyRoute>();
         private readonly Dictionary<long, BridgeSession> _sessions = new Dictionary<long, BridgeSession>();
+        private readonly HashSet<TcpClient> _pendingClients = new HashSet<TcpClient>();
         private long _nextSessionId;
 
         public event EventHandler StatusChanged;
@@ -172,78 +175,116 @@ namespace IPTray.Proxy
 
         public void Start(ProxyConfig config)
         {
-            if (_running)
-                return;
-            if (config == null || !config.IsConfigured())
-                throw new BridgeException("Прокси не настроен");
+            bool started = false;
+            lock (_lifecycleGate)
+            {
+                if (_running)
+                    return;
+                if (config == null || !config.IsConfigured())
+                    throw new BridgeException("Прокси не настроен");
 
-            _config = config;
-            _lastError = "";
-            _blocked = false;
-            lock (_gate)
-            {
-                _routes.Clear();
-                if (config.Routes != null)
+                _config = config;
+                _lastError = "";
+                _blocked = false;
+                long generation;
+                lock (_gate)
                 {
-                    foreach (KeyValuePair<string, string> pair in config.Routes)
+                    generation = ++_runGeneration;
+                    _routes.Clear();
+                    if (config.Routes != null)
                     {
-                        ProxyRoute route;
-                        if (!ProxyRoutes.TryParse(pair.Value, out route))
-                            continue;
-                        string host = ProxyRoutes.NormalizeHost(pair.Key);
-                        if (host.Length == 0)
-                            continue;
-                        _routes[host] = route;
+                        foreach (KeyValuePair<string, string> pair in config.Routes)
+                        {
+                            ProxyRoute route;
+                            if (!ProxyRoutes.TryParse(pair.Value, out route))
+                                continue;
+                            string host = ProxyRoutes.NormalizeHost(pair.Key);
+                            if (host.Length == 0)
+                                continue;
+                            _routes[host] = route;
+                        }
                     }
+                    ResetSessionsLocked();
+                    _pendingClients.Clear();
                 }
-                ResetSessionsLocked();
-            }
-            try
-            {
-                _listener = new TcpListener(IPAddress.Loopback, config.LocalPort);
-                _listener.Start();
-                _port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-                _running = true;
-                _acceptThread = new Thread(new ThreadStart(AcceptLoop));
-                _acceptThread.IsBackground = true;
-                _acceptThread.Name = "iptray-proxy";
-                _acceptThread.Start();
-                RaiseStatus();
-            }
-            catch (Exception ex)
-            {
-                _lastError = ex.Message;
-                _running = false;
-                if (_listener != null)
+
+                TcpListener listener = null;
+                try
                 {
-                    try { _listener.Stop(); }
-                    catch { }
-                    _listener = null;
+                    listener = new TcpListener(IPAddress.Loopback, config.LocalPort);
+                    listener.Start();
+                    Thread acceptThread = new Thread(new ThreadStart(delegate { AcceptLoop(listener, generation, config); }));
+                    acceptThread.IsBackground = true;
+                    acceptThread.Name = "iptray-proxy";
+                    lock (_gate)
+                    {
+                        _listener = listener;
+                        _port = ((IPEndPoint)listener.LocalEndpoint).Port;
+                        _acceptThread = acceptThread;
+                        _running = true;
+                    }
+                    acceptThread.Start();
+                    started = true;
                 }
-                throw new BridgeException("Не удалось открыть порт " + config.LocalPort, ex);
+                catch (Exception ex)
+                {
+                    _lastError = ex.Message;
+                    List<TcpClient> pending;
+                    lock (_gate)
+                    {
+                        _running = false;
+                        if (_runGeneration == generation)
+                            _runGeneration++;
+                        if (ReferenceEquals(_listener, listener))
+                            _listener = null;
+                        _acceptThread = null;
+                        _port = 0;
+                        pending = new List<TcpClient>(_pendingClients);
+                        _pendingClients.Clear();
+                        ResetSessionsLocked();
+                    }
+                    try { listener.Stop(); }
+                    catch { }
+                    CloseClients(pending);
+                    throw new BridgeException("Не удалось открыть порт " + config.LocalPort, ex);
+                }
             }
+            if (started)
+                RaiseStatus();
         }
 
         public void Stop()
         {
-            _running = false;
-            if (_listener != null)
+            lock (_lifecycleGate)
             {
-                try { _listener.Stop(); }
-                catch { }
-                _listener = null;
+                TcpListener listener;
+                Thread acceptThread;
+                List<TcpClient> pending;
+                lock (_gate)
+                {
+                    _running = false;
+                    _runGeneration++;
+                    listener = _listener;
+                    _listener = null;
+                    acceptThread = _acceptThread;
+                    _acceptThread = null;
+                    pending = new List<TcpClient>(_pendingClients);
+                    _pendingClients.Clear();
+                    ResetSessionsLocked();
+                }
+                if (listener != null)
+                {
+                    try { listener.Stop(); }
+                    catch { }
+                }
+                CloseClients(pending);
+                if (acceptThread != null)
+                {
+                    try { acceptThread.Join(3000); }
+                    catch { }
+                }
+                _port = 0;
             }
-            if (_acceptThread != null)
-            {
-                try { _acceptThread.Join(3000); }
-                catch { }
-                _acceptThread = null;
-            }
-            lock (_gate)
-            {
-                ResetSessionsLocked();
-            }
-            _port = 0;
             RaiseStatus();
         }
 
@@ -392,26 +433,48 @@ namespace IPTray.Proxy
             }
         }
 
-        private void AcceptLoop()
+        private void AcceptLoop(TcpListener listener, long generation, ProxyConfig config)
         {
-            while (_running)
+            while (IsRunActive(generation))
             {
                 TcpClient client;
                 try
                 {
-                    client = _listener.AcceptTcpClient();
+                    client = listener.AcceptTcpClient();
                 }
                 catch
                 {
                     break;
                 }
-                Thread thread = new Thread(new ThreadStart(delegate { HandleClient(client); }));
+
+                bool accepted;
+                lock (_gate)
+                {
+                    accepted = _running && _runGeneration == generation;
+                    if (accepted)
+                        _pendingClients.Add(client);
+                }
+                if (!accepted)
+                {
+                    CloseClient(client);
+                    continue;
+                }
+
+                Thread thread = new Thread(new ThreadStart(delegate { HandleClient(client, generation, config); }));
                 thread.IsBackground = true;
-                thread.Start();
+                try
+                {
+                    thread.Start();
+                }
+                catch
+                {
+                    RemovePendingClient(client);
+                    CloseClient(client);
+                }
             }
         }
 
-        private void HandleClient(TcpClient client)
+        private void HandleClient(TcpClient client, long generation, ProxyConfig config)
         {
             BridgeSession session = null;
             try
@@ -433,10 +496,12 @@ namespace IPTray.Proxy
                             : "";
                         ProxyRequest request = ProxyRequest.Parse(lines[0], headers);
                         string host = ProxyRoutes.NormalizeHost(request.Host);
+                        if (host.Length == 0)
+                            throw new BridgeException("Не указан адрес назначения");
                         bool internalHost = ProxyRoutes.IsInternalHost(host);
-                        bool ruBypass = _config.IgnoreRu && RuRouter.ShouldBypass(_geo, host);
+                        bool ruBypass = config.IgnoreRu && RuRouter.ShouldBypass(_geo, host);
                         CheckTunnel();
-                        session = RegisterSession(client, host, request.Port, internalHost, ruBypass);
+                        session = RegisterSession(client, host, request.Port, internalHost, ruBypass, generation, config);
                         RaiseStatus();
                         if (request.IsConnect)
                             HandleConnect(stream, request, rest, session);
@@ -445,7 +510,7 @@ namespace IPTray.Proxy
                     }
                     catch (Exception ex)
                     {
-                        if (session == null || !session.ClosedByPolicy)
+                        if (ShouldRecordError(session, generation))
                             _lastError = ex.Message;
                         TrySend502(stream, ex.Message);
                     }
@@ -453,25 +518,28 @@ namespace IPTray.Proxy
             }
             catch (Exception ex)
             {
-                if (session == null || !session.ClosedByPolicy)
+                if (ShouldRecordError(session, generation))
                     _lastError = ex.Message;
             }
             finally
             {
                 RemoveSession(session);
+                if (session == null)
+                    RemovePendingClient(client);
                 RaiseStatus();
             }
         }
 
         private void HandleConnect(NetworkStream client, ProxyRequest request, byte[] rest, BridgeSession session)
         {
+            ProxyConfig config = session.Config;
             TcpClient upstream;
             if (session.Route == ProxyRoute.Vpn)
-                upstream = BridgeNet.ConnectTcp(request.Host, request.Port, 20000);
-            else if (_config.Type == "socks5")
-                upstream = Socks5Client.ConnectAndAuthenticate(_config.Host, _config.Port, request.Host, request.Port, _config.Username, _config.Password, 20000);
+                upstream = BridgeNet.ConnectTcp(request.Host, request.Port, 20000, session.SetUpstream);
+            else if (config.Type == "socks5")
+                upstream = Socks5Client.ConnectAndAuthenticate(config.Host, config.Port, request.Host, request.Port, config.Username, config.Password, 20000, session.SetUpstream);
             else
-                upstream = new HttpUpstream(_config.Host, _config.Port, _config.Username, _config.Password, 20000).Connect(request.Host, request.Port);
+                upstream = new HttpUpstream(config.Host, config.Port, config.Username, config.Password, 20000).Connect(request.Host, request.Port, session.SetUpstream);
 
             session.SetUpstream(upstream);
             using (upstream)
@@ -497,23 +565,24 @@ namespace IPTray.Proxy
 
         private void HandleHttp(NetworkStream client, ProxyRequest request, byte[] rest, string[] lines, BridgeSession session)
         {
+            ProxyConfig config = session.Config;
             TcpClient upstream;
             string requestHead;
 
             if (session.Route == ProxyRoute.Vpn)
             {
-                upstream = BridgeNet.ConnectTcp(request.Host, request.Port, 20000);
-                requestHead = BuildRequest(request, lines, false, false);
+                upstream = BridgeNet.ConnectTcp(request.Host, request.Port, 20000, session.SetUpstream);
+                requestHead = BuildRequest(request, lines, false, false, config);
             }
-            else if (_config.Type == "socks5")
+            else if (config.Type == "socks5")
             {
-                upstream = Socks5Client.ConnectAndAuthenticate(_config.Host, _config.Port, request.Host, request.Port, _config.Username, _config.Password, 20000);
-                requestHead = BuildRequest(request, lines, false, false);
+                upstream = Socks5Client.ConnectAndAuthenticate(config.Host, config.Port, request.Host, request.Port, config.Username, config.Password, 20000, session.SetUpstream);
+                requestHead = BuildRequest(request, lines, false, false, config);
             }
             else
             {
-                upstream = new HttpUpstream(_config.Host, _config.Port, _config.Username, _config.Password, 20000).OpenRaw();
-                requestHead = BuildRequest(request, lines, true, true);
+                upstream = new HttpUpstream(config.Host, config.Port, config.Username, config.Password, 20000).OpenRaw(session.SetUpstream);
+                requestHead = BuildRequest(request, lines, true, true, config);
             }
 
             session.SetUpstream(upstream);
@@ -538,7 +607,7 @@ namespace IPTray.Proxy
             }
         }
 
-        private string BuildRequest(ProxyRequest request, string[] lines, bool absolute, bool addAuth)
+        private string BuildRequest(ProxyRequest request, string[] lines, bool absolute, bool addAuth, ProxyConfig config)
         {
             string target = absolute
                 ? "http://" + HttpUpstream.FormatHostPort(request.Host, request.Port) + request.AbsoluteUri
@@ -558,10 +627,10 @@ namespace IPTray.Proxy
                 builder.Append(line).Append("\r\n");
             }
             builder.Append("Connection: close\r\n");
-            if (addAuth && (!string.IsNullOrEmpty(_config.Username) || !string.IsNullOrEmpty(_config.Password)))
+            if (addAuth && (!string.IsNullOrEmpty(config.Username) || !string.IsNullOrEmpty(config.Password)))
             {
                 builder.Append("Proxy-Authorization: Basic ")
-                    .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(_config.Username + ":" + _config.Password)))
+                    .Append(Convert.ToBase64String(Encoding.UTF8.GetBytes(config.Username + ":" + config.Password)))
                     .Append("\r\n");
             }
             builder.Append("\r\n");
@@ -610,17 +679,28 @@ namespace IPTray.Proxy
             }
         }
 
-        private BridgeSession RegisterSession(TcpClient client, string host, int port, bool internalHost, bool ruBypass)
+        private BridgeSession RegisterSession(
+            TcpClient client,
+            string host,
+            int port,
+            bool internalHost,
+            bool ruBypass,
+            long generation,
+            ProxyConfig config)
         {
             lock (_gate)
             {
+                if (!_running || _runGeneration != generation)
+                    throw new BridgeException("Мост остановлен");
+
+                _pendingClients.Remove(client);
                 ProxyRoute route;
                 if (internalHost)
                     route = ProxyRoute.Proxy;
                 else if (!_routes.TryGetValue(host, out route))
                     route = ruBypass ? ProxyRoute.Vpn : ProxyRoute.Proxy;
 
-                BridgeSession session = new BridgeSession(++_nextSessionId, host, port, route, internalHost, client);
+                BridgeSession session = new BridgeSession(++_nextSessionId, host, port, route, internalHost, client, config);
                 _sessions.Add(session.Id, session);
                 if (!internalHost)
                     _visibleConnections++;
@@ -639,12 +719,49 @@ namespace IPTray.Proxy
             }
         }
 
+        private void RemovePendingClient(TcpClient client)
+        {
+            if (client == null)
+                return;
+            lock (_gate)
+            {
+                _pendingClients.Remove(client);
+            }
+        }
+
+        private bool IsRunActive(long generation)
+        {
+            lock (_gate)
+            {
+                return _running && _runGeneration == generation;
+            }
+        }
+
+        private bool ShouldRecordError(BridgeSession session, long generation)
+        {
+            return session == null ? IsRunActive(generation) : !session.ClosedByPolicy;
+        }
+
         private void ResetSessionsLocked()
         {
             foreach (BridgeSession session in _sessions.Values)
                 session.Close();
             _sessions.Clear();
             _visibleConnections = 0;
+        }
+
+        private static void CloseClients(List<TcpClient> clients)
+        {
+            for (int i = 0; i < clients.Count; i++)
+                CloseClient(clients[i]);
+        }
+
+        private static void CloseClient(TcpClient client)
+        {
+            if (client == null)
+                return;
+            try { client.Close(); }
+            catch { }
         }
 
         private static string ReadHead(NetworkStream stream, out byte[] rest)
@@ -770,8 +887,9 @@ namespace IPTray.Proxy
             public volatile bool ClosedByPolicy;
             public TcpClient Client;
             public TcpClient Upstream;
+            public ProxyConfig Config;
 
-            public BridgeSession(long id, string host, int port, ProxyRoute route, bool internalHost, TcpClient client)
+            public BridgeSession(long id, string host, int port, ProxyRoute route, bool internalHost, TcpClient client, ProxyConfig config)
             {
                 Id = id;
                 Host = host;
@@ -779,6 +897,7 @@ namespace IPTray.Proxy
                 Route = route;
                 Internal = internalHost;
                 Client = client;
+                Config = config;
                 StartedUtc = DateTime.UtcNow;
             }
 

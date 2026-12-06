@@ -328,6 +328,70 @@ namespace IPTray.Proxy
             }
         }
 
+        public void SetRoute(string host, ProxyRoute route)
+        {
+            string normalized = ProxyRoutes.NormalizeHost(host);
+            if (normalized.Length == 0)
+                return;
+
+            List<BridgeSession> closing = new List<BridgeSession>();
+            lock (_gate)
+            {
+                _routes[normalized] = route;
+                CollectSessionsLocked(normalized, closing);
+            }
+            CloseSessions(closing);
+        }
+
+        public void ResetRoute(string host)
+        {
+            string normalized = ProxyRoutes.NormalizeHost(host);
+            if (normalized.Length == 0)
+                return;
+
+            List<BridgeSession> closing = new List<BridgeSession>();
+            lock (_gate)
+            {
+                _routes.Remove(normalized);
+                CollectSessionsLocked(normalized, closing);
+            }
+            CloseSessions(closing);
+        }
+
+        public void ResetRoutes()
+        {
+            List<BridgeSession> closing = new List<BridgeSession>();
+            lock (_gate)
+            {
+                HashSet<string> hosts = new HashSet<string>(_routes.Keys, StringComparer.OrdinalIgnoreCase);
+                foreach (BridgeSession session in _sessions.Values)
+                {
+                    if (hosts.Contains(session.Host))
+                        closing.Add(session);
+                }
+                _routes.Clear();
+            }
+            CloseSessions(closing);
+        }
+
+        private void CollectSessionsLocked(string host, List<BridgeSession> closing)
+        {
+            foreach (BridgeSession session in _sessions.Values)
+            {
+                if (string.Equals(session.Host, host, StringComparison.OrdinalIgnoreCase))
+                    closing.Add(session);
+            }
+        }
+
+        private static void CloseSessions(List<BridgeSession> sessions)
+        {
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                sessions[i].ClosedByPolicy = true;
+                sessions[i].Close();
+            }
+        }
+
         private void AcceptLoop()
         {
             while (_running)

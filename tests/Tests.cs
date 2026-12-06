@@ -574,6 +574,115 @@ namespace IPTray.Tests
         }
 
         [Test]
+        public static void Bridge_SetRoute_ClosesGroupAndUsesNewRoute()
+        {
+            using (RawEchoServer target = new RawEchoServer())
+            using (RecordingUpstream upstream = new RecordingUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+                    Assert.Equal(1, upstream.Connections);
+                    Assert.Equal(0, target.Connections);
+
+                    bridge.SetRoute("127.0.0.1", ProxyRoute.Vpn);
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 0);
+                }
+
+                using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(second.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                    Assert.Equal(1, target.Connections);
+                    Assert.Equal(1, upstream.Connections);
+                }
+
+                bridge.ResetRoute("127.0.0.1");
+                using (TcpClient third = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(third.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(third.GetStream()).Contains("200"));
+                    Assert.Equal(2, upstream.Connections);
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_SetRoute_LeavesOtherGroups()
+        {
+            using (MultiEchoUpstream upstream = new MultiEchoUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = upstream.Port, LocalPort = 0 });
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:443 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    WriteAscii(second.GetStream(), "CONNECT 127.0.0.2:443 HTTP/1.1\r\nHost: 127.0.0.2\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+                    Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 2);
+
+                    bridge.SetRoute("127.0.0.1", ProxyRoute.Vpn);
+                    WaitForSnapshot(bridge, s => s.Groups.Count == 1 && s.Groups[0].Host == "127.0.0.2");
+                }
+            }
+        }
+
+        [Test]
+        public static void Bridge_ResetRoutes_ClearsRules()
+        {
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig { Type = "http", Host = "127.0.0.1", Port = 1, LocalPort = 0 });
+                bridge.SetRoute("a.example", ProxyRoute.Vpn);
+                bridge.SetRoute("b.example", ProxyRoute.Proxy);
+                Assert.Equal(2, bridge.ConnectionsSnapshot().RuleCount);
+                bridge.ResetRoutes();
+                Assert.Equal(0, bridge.ConnectionsSnapshot().RuleCount);
+            }
+        }
+
+        [Test]
+        public static void Bridge_Snapshot_MarksMixedRoutes()
+        {
+            using (RawEchoServer target = new RawEchoServer())
+            using (RecordingUpstream upstream = new RecordingUpstream())
+            using (ProxyBridge bridge = new ProxyBridge())
+            {
+                bridge.Start(new ProxyConfig
+                {
+                    Type = "http",
+                    Host = "127.0.0.1",
+                    Port = upstream.Port,
+                    LocalPort = 0,
+                    IgnoreRu = true
+                });
+                bridge.SetGeoList(GeoList.Parse("127.0.0.0/8"));
+
+                using (TcpClient first = new TcpClient("127.0.0.1", bridge.Port))
+                {
+                    WriteAscii(first.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                    Assert.True(ReadAscii(first.GetStream()).Contains("200"));
+
+                    bridge.SetGeoList(GeoList.Parse(""));
+                    using (TcpClient second = new TcpClient("127.0.0.1", bridge.Port))
+                    {
+                        WriteAscii(second.GetStream(), "CONNECT 127.0.0.1:" + target.Port + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+                        Assert.True(ReadAscii(second.GetStream()).Contains("200"));
+                        ProxyConnectionsSnapshot snapshot = WaitForSnapshot(
+                            bridge, s => s.Groups.Count == 1 && s.Groups[0].Connections == 2);
+                        Assert.True(snapshot.Groups[0].Mixed);
+                    }
+                }
+            }
+        }
+
+        [Test]
         public static void ProxyFormModel_DirtyTracksFields()
         {
             ProxyFormModel m = new ProxyFormModel(ProxyConfig.Parse("user:pass@example.com:1080"));
@@ -1003,6 +1112,148 @@ namespace IPTray.Tests
                     while (true)
                     {
                         read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal sealed class RecordingUpstream : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+        private int _connections;
+
+        public int Port { get; private set; }
+        public int Connections { get { return Interlocked.CompareExchange(ref _connections, 0, 0); } }
+
+        public RecordingUpstream()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Interlocked.Increment(ref _connections);
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    int read = stream.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                        return;
+                    TestIo.WriteAscii(stream, "HTTP/1.1 200 Connection Established\r\n\r\n");
+                    while (true)
+                    {
+                        read = stream.Read(buffer, 0, buffer.Length);
+                        if (read <= 0)
+                            break;
+                        stream.Write(buffer, 0, read);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            try { _listener.Stop(); }
+            catch { }
+        }
+    }
+
+    internal sealed class RawEchoServer : IDisposable
+    {
+        private readonly TcpListener _listener;
+        private readonly Thread _thread;
+        private int _connections;
+
+        public int Port { get; private set; }
+        public int Connections { get { return Interlocked.CompareExchange(ref _connections, 0, 0); } }
+
+        public RawEchoServer()
+        {
+            _listener = new TcpListener(IPAddress.Loopback, 0);
+            _listener.Start();
+            Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+            _thread = new Thread(Run);
+            _thread.IsBackground = true;
+            _thread.Start();
+        }
+
+        private void Run()
+        {
+            while (true)
+            {
+                TcpClient client;
+                try
+                {
+                    client = _listener.AcceptTcpClient();
+                }
+                catch
+                {
+                    break;
+                }
+                Interlocked.Increment(ref _connections);
+                Thread thread = new Thread(new ThreadStart(delegate { Serve(client); }));
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+
+        private static void Serve(TcpClient client)
+        {
+            try
+            {
+                using (client)
+                using (NetworkStream stream = client.GetStream())
+                {
+                    stream.ReadTimeout = 2000;
+                    byte[] buffer = new byte[4096];
+                    while (true)
+                    {
+                        int read = stream.Read(buffer, 0, buffer.Length);
                         if (read <= 0)
                             break;
                         stream.Write(buffer, 0, read);
